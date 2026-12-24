@@ -1,0 +1,130 @@
+# Wally: Architecture Decision Record
+
+All decisions date from Phase 0 (2026-12-24) and are **accepted for the MVP**, not permanently.
+
+## D1. Smart-account infrastructure
+
+- **Decision:** Safe v1.4.1 with Zodiac Roles Modifier v2.1.1.
+- **Context:** We need an account a human owns, with a second key limited by amount, period, recipient and function, enforced on-chain.
+- **Options considered:** Safe + Roles; Safe + Allowance Module; Safe7579 + Smart Sessions; Coinbase Smart Wallet + Spend Permissions; Roles v3; custom contracts; server-side policy in a secure enclave (Privy, Turnkey).
+- **Selected approach:** Safe + Roles v2.1.1.
+- **Reasoning:** The only option examined that covers all our limits using deployed, production-status contracts and no extra infrastructure. Confirmed by simulation on Base Sepolia ([SMART-ACCOUNT §10](SMART-ACCOUNT.md#10-what-has-been-verified)).
+- **Trade-offs:** Conditions are intricate and easy to misconfigure. Roles 2.1.0 was exploited in June 2026. v2's successor has a restrictive licence. Enclave-based products are easier to integrate and cover more chains, but customers must trust the vendor.
+- **Fallback:** Safe Allowance Module. It loses the per-transaction limit and recipient allowlist, so those claims must be dropped with it.
+- **Open questions:** Q1, Q2.
+
+## D2. Delegation method
+
+- **Decision:** The agent's address is a role member and signs each payment.
+- **Context:** The agent needs a revocable, limited key.
+- **Options considered:** ERC-4337 session keys; Roles membership with signed payloads; agent sends its own transactions; agent as a Safe co-owner; EIP-7702 delegation.
+- **Selected approach:** Roles membership with signed payloads.
+- **Reasoning:** Gives session-key properties (scoped, revocable, expiring) without a bundler, EntryPoint or account adapter. A co-owner on a 1-of-1 Safe would have full power.
+- **Trade-offs:** Not a standard session-key format, so wallets will not recognise it. Signed payloads have no deadline ([TRANSACTIONS §5](TRANSACTIONS.md#5-signed-payloads-stay-live)).
+- **Open questions:** Would ERC-7715-style permission requests matter to customers later?
+
+## D3. Where policy is enforced
+
+- **Decision:** Both places. The contract is the authority; the service explains and routes.
+- **Context:** On-chain checks only answer yes or no. Off-chain checks can be bypassed.
+- **Options considered:** Off-chain only; on-chain only; both.
+- **Selected approach:** Both, with an explicit label for every rule ([POLICY-ENGINE §2](POLICY-ENGINE.md#2-what-enforces-each-policy)).
+- **Reasoning:** Off-chain only makes Wally a trusted custodian. On-chain only gives agents opaque reverts and no route to a human.
+- **Trade-offs:** Two evaluators can disagree, so agreement tests are mandatory. On-chain rules cost gas and are harder to change.
+- **Open questions:** Which future rules justify on-chain cost?
+
+## D4. Backend transaction orchestration
+
+- **Decision:** One Node/TypeScript service with a worker, using PostgreSQL as its queue.
+- **Context:** Payments need durable state, retries and event tracking, built by three people.
+- **Options considered:** Synchronous handling in the API; Redis-backed queue; workflow engine; microservices; PostgreSQL queue.
+- **Selected approach:** PostgreSQL queue with `FOR UPDATE SKIP LOCKED`.
+- **Reasoning:** Job and business state commit together, which removes a class of lost-update bugs, and there is one less system to run.
+- **Trade-offs:** Polling adds slight delay; one relayer key limits throughput. Both are acceptable at MVP volume.
+- **Open questions:** Q6.
+
+## D5. Human approval mechanism
+
+- **Decision:** Approval *is* an owner-signed Safe transaction.
+- **Context:** Payments beyond the agent's limits need a human.
+- **Options considered:** Database flag checked by the backend; backend co-signer; temporarily raising the agent's limit; on-chain delay with veto; owner-signed payment.
+- **Selected approach:** Owner-signed payment.
+- **Reasoning:** Nothing in Wally can fake it. Raising the limit would let the agent spend the extra on something else.
+- **Trade-offs:** The owner must have their wallet at hand. Approvals are sequential. They do not count toward the agent's budget. A dishonest dashboard is still a risk.
+- **Open questions:** Q3, Q5.
+
+## D6. Agent authentication
+
+- **Decision:** An API key identifies the agent; its signature authorises each payment.
+- **Context:** The backend must know who is calling without being able to spend for them.
+- **Options considered:** API key alone; signature on every request; OAuth client credentials; mutual TLS; API key plus payment signature.
+- **Selected approach:** API key plus payment signature.
+- **Reasoning:** Familiar for developers, and a stolen API key cannot move funds.
+- **Trade-offs:** Two secrets instead of one.
+- **Open questions:** Should agents sign in with their signer key and drop API keys entirely?
+
+## D7. Database and indexing
+
+- **Decision:** PostgreSQL, with our own `eth_getLogs` poller.
+- **Context:** We need relational integrity and awareness of on-chain activity for a small number of wallets.
+- **Options considered:** Subgraph; hosted indexer; Safe Transaction Service; websocket subscriptions; own poller.
+- **Selected approach:** Own poller, re-reading from the `safe` block.
+- **Reasoning:** Fewer than ten event types. No dependency on a third party for security-relevant monitoring.
+- **Trade-offs:** We handle reorganisations and gaps ourselves. Will not scale to many thousands of wallets unchanged.
+- **Open questions:** RPC provider log-range limits.
+
+## D8. Who holds the agent's signing key
+
+- **Decision:** The developer. Wally never receives it.
+- **Context:** The original SDK sketch had only an API key, implying Wally signs for the agent.
+- **Options considered:** Wally stores keys; third-party KMS or enclave run by Wally; developer holds the key.
+- **Selected approach:** Developer holds it and passes a `signer` to the SDK.
+- **Reasoning:** Otherwise a breach of Wally could spend up to every wallet's limit at once, and "limits hold even if Wally is compromised" would be much weaker.
+- **Trade-offs:** More setup and one more secret to protect. The signer interface allows KMS-backed keys.
+- **Open questions:** Q4.
+
+## D9. Policy expiry
+
+- **Decision:** One small, stateless custom condition contract.
+- **Context:** Roles v2 has no expiry; the product requires one.
+- **Options considered:** Backend-only expiry; scheduled revocation (needs an owner signature at the time); wait for Roles v3; custom condition.
+- **Selected approach:** Custom condition.
+- **Reasoning:** The only option that is contract-enforced today. It can only deny, so a mistake cannot widen access beyond the other limits.
+- **Trade-offs:** Wally now has one contract to test and review.
+- **If it slips:** ship service-enforced expiry and label it so; FR-7 and AC-8 then fail openly.
+- **Open questions:** None beyond review.
+
+## D10. Paying for gas
+
+- **Decision:** A Wally relayer pays, holding only gas ETH.
+- **Context:** Agents and owners should not need ETH.
+- **Options considered:** Agent pays; ERC-4337 paymaster; hosted relay; own relayer.
+- **Selected approach:** Own relayer.
+- **Reasoning:** Both payload types can be submitted by anyone, so a plain account is enough.
+- **Trade-offs:** We manage nonces, balance and abuse. A commercial model for gas is undecided.
+- **Open questions:** Q6.
+
+## Open questions register
+
+| ID | Question | Why it matters | Decide by |
+|---|---|---|---|
+| Q1 | How long will Roles v2 receive security fixes? | Foundation of enforcement | Before mainnet; ask the Zodiac team |
+| Q2 | Can Wally use Roles v3 commercially under its licence? | Migration path | Before mainnet; needs legal advice |
+| Q3 | Should human-approved payments reduce the agent's budget? | Owners may expect it | After first user feedback |
+| Q4 | Will developers accept holding a second secret? | Adoption | During the building week, with 3 outside developers |
+| Q5 | Do owners need mobile or passkey approval? | A desktop wallet slows approvals | After the MVP |
+| Q6 | Who pays gas, and what is the pricing model? | Business viability | Before mainnet |
+| Q7 | Is "enforced on-chain" a reason to buy, against Coinbase, Privy and Turnkey? | Positioning | Customer interviews, starting now |
+| Q8 | What regulatory obligations apply to relaying payments and defining policy? | Could constrain the product | Legal advice before real funds |
+
+## Unvalidated assumptions
+
+| ID | Assumption | Validate | Owner |
+|---|---|---|---|
+| A1 | Real transactions behave as simulated | Day 1 spike on Base Sepolia | Dev 1 |
+| A2 | Common wallet apps show the Safe transaction clearly enough | Day 1, two wallet apps | Dev 3 |
+| A3 | The Solidity expiry condition behaves like the simulated bytecode | Day 1 fork test | Dev 1 |
+| A4 | Our chosen RPC providers support the `safe` and `finalized` tags (the public endpoint does) and needed log ranges | Day 1 | Dev 2 |
+| A5 | Enough test USDC is available. Sources disagree on faucet limits, so the demo uses under 20 USDC per wallet | Before Day 1 | Dev 3 |
+| A6 | Safe and Roles addresses have the expected bytecode, not merely some code | Day 1; compare against verified source | Dev 1 |
+| A7 | Competitor features described in Phase 0 came from search summaries | Read primary docs before publishing any comparison | Dev 3 |

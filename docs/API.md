@@ -1,0 +1,224 @@
+# Wally: Backend and API Specification
+
+Proposed design for Phase 1. Base path `/v1`, JSON over HTTPS. Types live as Zod schemas in `packages/shared`.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Amounts | Decimal strings in USDC (`"3.50"`), never numbers |
+| Addresses | Accepted in any case, returned checksummed |
+| Times | ISO 8601 UTC |
+| IDs | Prefixed: `agt_`, `wal_`, `pol_`, `txn_`, `apr_`, `act_`, `whk_`, `key_`, `evt_` |
+| Lists | `?limit=` (default 20, max 100) and `?cursor=`; response `{ data, nextCursor }` |
+| Access to another project's resource | 404, never 403, so existence is not revealed |
+
+**Error shape**
+
+```json
+{ "error": { "code": "idempotency_conflict", "message": "Key was used with a different body.", "requestId": "req_…", "details": {} } }
+```
+
+**Errors any endpoint can return:** 400 `invalid_request`, 401 `unauthenticated`, 403 `insufficient_scope`, 404 `not_found`, 429 `rate_limited`, 500 `internal_error`, 503 `chain_unavailable`. Tables below list only additional ones.
+
+A policy rejection is **not** an HTTP error. It is a successful evaluation: 201 with `status: "rejected"`.
+
+## 2. Authentication
+
+| Credential | Held by | Proves | Allows |
+|---|---|---|---|
+| **Session** cookie | Human | Control of a wallet address, via Sign-In with Ethereum ([EIP-4361](https://eips.ethereum.org/EIPS/eip-4361)) | Everything in the project except what needs an owner signature |
+| **Project key** `wly_proj_…` | Developer's server | Project membership | Register agents, draft wallets and policies, read |
+| **Agent key** `wly_agt_…` | One agent | Which agent is calling | Request and read that agent's own transactions |
+| **Agent signature** | Agent's signer key | Authorisation of one exact payment | Execution through Roles |
+| **Owner signature** | Human's wallet app | Authorisation of one exact Safe transaction | Setup, policy change, approval, revocation |
+
+Credentials identify; **signatures authorise**. An agent key links a caller to one agent, and through it to one wallet. Stealing it does not allow a payment, because the matching signature is still missing.
+
+- Keys are 256-bit random, shown once, stored as SHA-256 hashes with a visible prefix, and sent as `Authorization: Bearer`.
+- Sessions: `HttpOnly`, `Secure`, `SameSite=Lax`, 12-hour life; state-changing requests also check `Origin`.
+- An agent key can never approve, change policy, pause, or create keys.
+
+## 3. Endpoints
+
+Auth column: **S** session, **P** project key, **A** agent key.
+
+### 3.1 Sign-in
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `POST /auth/nonce` | none | `{}` | `{ nonce, expiresAt }` | |
+| `POST /auth/verify` | none | `{ message, signature }` | `{ user }` and session cookie | 401 `invalid_signature`, `nonce_expired` |
+| `POST /auth/logout` | S | | 204 | |
+
+Validation: domain and chain ID must match; nonce is single-use for 5 minutes. A first sign-in creates a user and a default project.
+
+### 3.2 Agents and keys
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `POST /agents` | S, P | `{ slug, name, signerAddress }` | 201 `Agent` | 409 `slug_taken`, 409 `signer_in_use`, 422 `signer_is_contract` |
+| `GET /agents`, `GET /agents/{id}` | S, P | | `Agent` | |
+| `POST /agents/{id}/disable` | S | | `Agent` | |
+| `POST /agents/{id}/api-keys` | S, P | `{ name }` | 201 `{ id, prefix, secret }` | |
+| `POST /api-keys` | S | `{ name }` | 201, a project key | |
+| `DELETE /api-keys/{id}` | S | | 204, immediate | |
+
+```ts
+type Agent = { id: string; slug: string; name: string; signerAddress: string;
+               status: "active" | "disabled"; walletId: string | null; createdAt: string };
+```
+
+Validation: `slug` is `^[a-z0-9-]{3,40}$`; `signerAddress` must have no code on Base Sepolia and must not be the owner's address. Disabling an agent stops API use only; the response includes `onChainAccess: true` until its role is revoked.
+
+### 3.3 Wallets
+
+**`POST /wallets`** (S, P)
+
+```ts
+// Request
+{ agentId: string;          // "agt_…" or the agent's slug
+  ownerAddress?: string;    // defaults to the signed-in user; required with a project key
+  policy?: PolicyInput }    // may be added before activation
+
+// Response 201
+type Wallet = {
+  id: string; agentId: string; chainId: 84532;
+  status: "deploying" | "awaiting_owner_signature" | "activating"
+        | "active" | "paused" | "revoked" | "setup_failed";
+  address: string | null; rolesAddress: string | null; roleKey: string | null;
+  ownerAddress: string; activePolicyVersion: number | null;
+  setupUrl: string | null;  // where the owner reviews and signs
+  balance: { usdc: string; asOf: string } | null; createdAt: string };
+```
+
+Validation: `ownerAddress` must belong to a project member who has signed in, and have no contract code (the MVP supports plain-account owners only). Errors: 409 `agent_has_wallet`, 422 `invalid_owner`, 422 `invalid_policy`.
+
+A project key can *draft* a wallet; it cannot activate one. Only the owner's signature does that.
+
+| Endpoint | Auth | Purpose | Errors |
+|---|---|---|---|
+| `GET /wallets`, `GET /wallets/{id}` | S, P, A (own wallet) | Retrieve | |
+| `POST /wallets/{id}/activate` | S | Create the setup owner action | 409 `policy_required`, `wallet_wrong_status` |
+| `POST /wallets/{id}/pause` | S | Stop relaying now. Service-enforced | 409 `wallet_wrong_status` |
+| `POST /wallets/{id}/resume` | S | Undo pause | 409 `wallet_wrong_status` |
+| `POST /wallets/{id}/revoke` | S | Pause, then create an on-chain revocation owner action | 409 `wallet_wrong_status` |
+
+`pause` returns `{ wallet, warning: "on_chain_access_remains" }` so no client can mistake it for revocation.
+
+### 3.4 Policies
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `POST /wallets/{id}/policies` | S, P | `PolicyInput` | 201 `PolicyVersion` in `draft` | 422 `invalid_policy`, 422 `unsupported_policy` |
+| `POST /wallets/{id}/policies/{version}/activate` | S | | `{ ownerActionId }` | 409 `policy_wrong_status`, `owner_action_in_progress` |
+| `GET /wallets/{id}/policies` | S, P | | All versions | |
+| `GET /wallets/{id}/policy` | S, P, A | | Active version and `budget` | 404 if none |
+
+`PolicyInput` is the `Policy` type in [POLICY-ENGINE §3](POLICY-ENGINE.md#3-policy-schema) without `version`. `budget` is `{ limit, spent, reserved, available, refillsAt, asOf }`. There is no `PATCH`: a change is a new version.
+
+### 3.5 Owner actions
+
+Anything the owner must sign on-chain follows one pattern.
+
+```ts
+type OwnerAction = {
+  id: string; walletId: string;
+  kind: "activate_wallet" | "update_policy" | "revoke_agent" | "approve_payment";
+  status: "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "cancelled";
+  summary: { title: string; lines: string[] };  // convenience only, see note
+  txHash: string | null };
+```
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `GET /owner-actions/{id}` | S | | `OwnerAction` | |
+| `POST /owner-actions/{id}/prepare` | S | | `{ safeTx, typedData, safeTxHash }` with the current Safe nonce | 409 `owner_action_in_progress` |
+| `POST /owner-actions/{id}/signature` | S | `{ safeTxHash, signature }` | 202 `OwnerAction` | 409 `safe_nonce_stale`, 422 `invalid_signature` |
+| `POST /owner-actions/{id}/cancel` | S | | `OwnerAction` | 409 if already signed |
+
+**The dashboard must decode `safeTx.data` itself** and show that, not `summary`. The API verifies that the signature recovers to the wallet's on-chain owner.
+
+### 3.6 Transactions
+
+**`POST /transactions`** (A only). Header `Idempotency-Key` required, 1 to 128 characters.
+
+```ts
+// Request
+{ walletId: string; to: string; token: "USDC"; amount: string;
+  memo?: string }           // up to 280 characters; untrusted text, off-chain only
+
+// Response 201 (200 on idempotent replay)
+type Transaction = {
+  id: string; walletId: string; agentId: string | null;
+  path: "agent" | "owner" | "external";
+  to: string; token: "USDC"; amount: string; memo: string | null;
+  status: "rejected" | "awaiting_signature" | "pending_approval" | "queued"
+        | "submitted" | "confirmed" | "failed" | "declined" | "expired";
+  decision: { outcome: "allow" | "require_approval" | "reject";
+              reasons: { code: string; message: string }[]; policyVersion: number } | null;
+  signing: { chainId: number; rolesAddress: string; roleKey: string;
+             salt: string } | null;     // only in awaiting_signature
+  approvalId: string | null; txHash: string | null;
+  failureCode: string | null; signatureLive: boolean;
+  createdAt: string; confirmedAt: string | null; finalizedAt: string | null };
+```
+
+Errors: 400 `idempotency_key_required`, 409 `idempotency_conflict`, 404 if the wallet is not this agent's.
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `POST /transactions/{id}/signature` | A | `{ signature }` | 202 `Transaction` in `queued` | 409 `transaction_wrong_status`, 422 `invalid_signature` |
+| `GET /transactions/{id}` | S, P, A (own) | `?waitSeconds=0..25` long-polls for a status change | `Transaction` | |
+| `GET /transactions` | S, P, A (own) | `?walletId&status&path&from&to` | List | |
+
+Validation for signatures: the server rebuilds the payload from its *stored* transaction and requires the signer to be the registered agent address. It never accepts calldata from the client.
+
+### 3.7 Approvals
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `GET /approvals?status=pending` | S | | List | |
+| `GET /approvals/{id}` | S | | `Approval` | |
+| `POST /approvals/{id}/approve` | S (wallet owner) | | `{ ownerActionId }` | 409 `approval_not_pending`, `insufficient_balance` |
+| `POST /approvals/{id}/reject` | S (wallet owner) | `{ reason? }` | `Approval` | 409 `approval_not_pending` |
+
+```ts
+type Approval = { id: string; transactionId: string; status: "pending" | "approved" | "rejected" | "expired";
+                  reasons: { code: string }[]; expiresAt: string; decidedAt: string | null };
+```
+
+`approve` is only a statement of intent that starts the signing flow. The approval becomes `approved`, and the transaction `queued`, **when a valid owner signature arrives**.
+
+### 3.8 Webhooks
+
+| Endpoint | Auth | Request | Response | Errors |
+|---|---|---|---|---|
+| `POST /webhooks` | S, P | `{ url, events[] }` | 201 with `secret`, shown once | 422 `invalid_url` |
+| `GET /webhooks` | S, P | | List | |
+| `DELETE /webhooks/{id}` | S, P | | 204 | |
+| `GET /webhooks/{id}/deliveries` | S, P | | Recent attempts | |
+
+**Events:** `transaction.updated`, `approval.created`, `approval.decided`, `wallet.updated`, `policy.activated`, `wallet.alert`.
+
+```json
+{ "id": "evt_…", "type": "transaction.updated", "createdAt": "…", "data": { "transaction": { } } }
+```
+
+- **Signature:** `Wally-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + rawBody)>`. Receivers reject anything older than 5 minutes.
+- **Delivery:** at least once, unordered. Receivers de-duplicate on `id`. Success is any 2xx within 10 s. Retries after 10 s, 1 min, 5 min, 30 min and 2 h, then marked failed.
+- **URL safety:** HTTPS only; private, loopback and link-local addresses refused at registration *and* at connection time; redirects not followed.
+
+### 3.9 Audit
+
+`GET /audit-events?walletId&type&cursor` (S): list of `{ id, type, actor, walletId, transactionId, data, createdAt }`.
+
+## 4. Backend responsibilities
+
+| Does | Does not |
+|---|---|
+| Authenticate, validate, evaluate, reserve, relay, reconcile, notify | Hold owner or agent keys |
+| Rebuild every payload from stored intent | Relay arbitrary calldata |
+| Verify every signature before spending gas | Treat its own policy check as a guarantee |
+
+**Rate limits (initial):** 60 transaction requests per minute per agent; 600 requests per minute per project; 10 per minute per IP on `/auth/*`. At most 20 transactions per wallet in non-final states.
