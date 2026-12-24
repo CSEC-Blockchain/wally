@@ -1,7 +1,7 @@
 .section { padding-block: clamp(80px, 9vw, 128px) clamp(40px, 4vw, 56px); background: var(--green-deep); color: #f3f6f0; }
 .section :focus-visible { outline-color: #a9d0b4; }
 .grid { display: grid; grid-template-columns: 1fr 1.08fr; gap: 72px; align-items: center; }
-.grid h2 { font-size: clamp(32px, 3.9vw, 48px); text-wrap: wrap; }
+.grid h2 { font-size: clamp(35px, 4.2vw, 52px); text-wrap: wrap; }
 .grid p { max-width: 44ch; margin: 22px 0 32px; color: #b4c4b9; font-size: 18px; }
 .code { min-width: 0; border-radius: 20px; background: #0a1912; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 30px 60px -24px rgb(0 0 0 / 0.6); }
 .code pre { padding: 34px 32px 26px; overflow-x: auto; font-family: var(--mono); font-size: clamp(13px, 1.15vw, 15.5px); line-height: 1.85; color: #dce6dc; white-space: pre; }
