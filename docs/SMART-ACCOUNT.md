@@ -1,0 +1,209 @@
+# Wally: Smart Account and Contract Design
+
+## 1. Recommendation
+
+**A Safe v1.4.1 account, with a Zodiac Roles Modifier v2.1.1 enabled as its only module.** The human owns the Safe. The agent's address is a member of one narrowly scoped role. One small custom contract adds policy expiry.
+
+Wally writes no wallet, signature or custody code.
+
+## 2. Options evaluated
+
+| | Per-tx cap | Periodic limit | Recipient allowlist | Expiry | Extra infrastructure | Status |
+|---|---|---|---|---|---|---|
+| **Safe + Roles v2.1.1** (chosen) | Yes | Yes | Yes | Via custom condition | None | Production; audited; past exploit in 2.1.0 |
+| Safe + Allowance Module v1.0.0 | No | Yes | No | No | None | Used in Safe's own [AI-agent guide](https://docs.safe.global/home/ai-agent-quickstarts/agent-with-spending-limit) |
+| Safe + Safe7579 + Smart Sessions | Yes | Bundled ERC-20 policy has a lifetime total, no reset | Yes | Yes | ERC-4337 bundler, EntryPoint, adapter | README describes it as beta |
+| Coinbase Spend Permissions | No | Yes | No | Yes | Built around Coinbase Smart Wallet | Deployed |
+| Safe + Roles v3 | Yes | Yes | Yes | Built in | None | [Not released for production](https://github.com/zodiaceco/zodiac-modifier-roles); BUSL-1.1 until 2030 |
+| Custom contract or guard | Any | Any | Any | Any | Full audit burden | Rejected |
+
+**Session keys** in the ERC-4337 sense are not used. Functionally the agent key *is* a restricted, revocable, expiring key; Roles simply grants it through module permissions rather than account-abstraction validation. The full reasoning is in [DECISIONS D1 and D2](DECISIONS.md).
+
+**Modules versus guards.** A Safe *guard* can veto transactions but does not let another key initiate one. A *module* can initiate one without owner signatures. An agent needs restricted initiation, so a module fits. A guard that inspects owner transactions would only constrain the human, which is not our goal.
+
+## 3. Contracts and addresses
+
+Base Sepolia, chain ID **84532**. Code presence at each address was checked by RPC on 2026-12-24.
+
+| Contract | Address |
+|---|---|
+| Safe singleton (SafeL2 1.4.1) | `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762` |
+| SafeProxyFactory 1.4.1 | `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67` |
+| MultiSendCallOnly 1.4.1 | `0x9641d764fc13c8B624c04430C7356C1C7C8102e2` |
+| CompatibilityFallbackHandler 1.4.1 | `0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99` |
+| **Roles Modifier 2.1.1** mastercopy | `0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5` |
+| Zodiac ModuleProxyFactory | `0x000000000000aDdB49795b0f9bA5BC298cDda236` |
+| USDC (6 decimals) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Wally expiry condition | To be deployed in Phase 1 |
+
+> **Never use Roles 2.1.0 at `0x9646fDAD06d3e24444381f44362a3B0eB343D337`.** It is also deployed on Base Sepolia, still appears in older material, and has a critical authentication bypass (§9). CI must fail if this address appears in code.
+
+## 4. Ownership and authority
+
+```mermaid
+flowchart LR
+    H[Human's address] -- "sole owner, threshold 1" --> S[Safe]
+    S -- "owner, avatar and target" --> R[Roles instance]
+    A[Agent's address] -- "member of current role" --> R
+    R -- "only enabled module" --> S
+    W[Wally relayer] -. "submits, has no permission" .-> S
+    W -. "submits, has no permission" .-> R
+```
+
+| Property | Value | Consequence |
+|---|---|---|
+| Safe owner | The human's externally owned account | Wally is never an owner or co-signer |
+| Safe modules | Exactly one: the wallet's Roles instance | Any other module is an incident |
+| Roles owner | The Safe itself | Policy changes need the human's signature |
+| Roles avatar and target | The Safe | The role acts only on this wallet |
+| Role members | Exactly one: the agent's address | One agent per wallet |
+| Transaction unwrappers | None registered | Batched calls are refused rather than parsed |
+
+The agent address must have **no contract code** when registered. The 2.1.0 exploit only affected contract members, so using plain accounts adds a second layer of protection. An EIP-7702 delegation counts as code and is refused.
+
+## 5. Permission model
+
+Each policy version maps to one role with exactly one permitted function: `transfer(address,uint256)` on USDC, with no ETH value and no delegatecall.
+
+**Role key.** `bytes32("agent-v<version>")`. A new policy version always gets a **new role key**, because the key is part of what the agent signs. Rotating it invalidates every earlier signed payload in one step.
+
+**Budget key.** `bytes32("daily")`, stable across versions so that spending carries over.
+
+**Condition tree** passed to `scopeFunction`:
+
+```
+Calldata  Matches
+├── And                                  (parameter 0: recipient)
+│   ├── Or
+│   │   ├── EqualTo <recipient 1>
+│   │   └── EqualTo <recipient n>        (1 to 50)
+│   └── Custom  <expiry contract ++ uint96 expiry timestamp>
+└── And                                  (parameter 1: amount)
+    ├── LessThan <perTransactionLimit + 1>
+    └── WithinAllowance "daily"
+```
+
+Notes for the implementer:
+- Conditions are a flat array in breadth-first order; each entry is `(parent, paramType, operator, compValue)`.
+- `LessThan` is strict, hence the `+ 1` base unit.
+- Operator values used: `And=1, Or=2, Matches=5, EqualTo=16, LessThan=18, Custom=22, WithinAllowance=28`. Parameter types: `None=0, Static=1, Calldata=5`.
+- The published `zodiac-roles-sdk` can author conditions, but its documented way to apply them goes through a hosted Zodiac API. We encode calls directly with viem and the Roles ABI.
+
+### Expiry condition
+
+Roles v2 has no expiry, but supports custom conditions: an external `check(...)` that receives 12 bytes of configuration. We store a Unix timestamp there. The contract is stateless, ownerless and has no external calls. Behaviour:
+
+```solidity
+// Specification, not production code
+function check(address, uint256, bytes calldata, Enum.Operation, uint256, uint256, bytes12 extra)
+    external view returns (bool ok, bytes32 reason)
+{
+    return (block.timestamp < uint96(extra), 0);
+}
+```
+
+It can only *deny*. If it were broken in the permissive direction, all other limits would still apply.
+
+## 6. Wallet setup
+
+1. **Relayer deploys the Safe** with `createProxyWithNonce`: owners `[human]`, threshold 1, no module setup call, no payment.
+2. **The dashboard checks the Safe itself**, reading implementation, owners, threshold and modules from the chain rather than trusting the API.
+3. **The human signs one Safe transaction**: a delegatecall to `MultiSendCallOnly` batching:
+
+| # | Target | Call |
+|---|---|---|
+| 1 | ModuleProxyFactory | `deployModule(rolesMastercopy, setUp(safe, safe, safe), salt)` |
+| 2 | Safe | `enableModule(roles)` |
+| 3 | Roles | `setAllowance("daily", limit, limit, limit, periodSeconds, 0)` |
+| 4 | Roles | `scopeTarget(role, USDC)` |
+| 5 | Roles | `scopeFunction(role, USDC, transfer, conditions, None)` |
+| 6 | Roles | `assignRoles(agent, [role], [true])` |
+
+The Roles address is known in advance (CREATE2). If someone front-runs step 1 with identical parameters, the result is the same contract owned by the same Safe, but step 1 would then revert. The worker detects existing code and regenerates the batch without step 1.
+
+4. **Read-back.** The wallet becomes `active` only after on-chain state matches the policy.
+
+## 7. Authorization and execution
+
+### Agent payment
+
+The agent signs EIP-712 data; anyone may submit it.
+
+| Element | Value |
+|---|---|
+| Domain | `{ chainId: 84532, verifyingContract: <Roles instance> }` |
+| Type | `ModuleTx(bytes data, bytes32 salt)` |
+| `data` | ABI-encoded `execTransactionWithRole(USDC, 0, transfer(to, amount), 0, roleKey, true)` |
+| `salt` | `keccak256("wally:tx:" ++ transactionId)` |
+| Final calldata | `data ++ salt ++ r ++ s ++ v` |
+
+The Roles contract recovers the signer, requires it to be an enabled member, and records the hash as consumed. Because the salt comes from the transaction ID, one Wally transaction can execute **at most once**, whatever the backend does.
+
+`shouldRevert = true` makes a failed transfer revert the whole call, so no budget is consumed.
+
+### Human-approved payment
+
+A standard Safe transaction, `USDC.transfer(to, amount)`, signed by the owner as EIP-712 `SafeTx` and submitted by the relayer with `gasPrice = 0`. It does not touch the Roles contract, so **it does not reduce the agent's periodic budget**.
+
+### Revert reasons the backend must decode
+
+| Error | Selector | Meaning |
+|---|---|---|
+| `ConditionViolation(5, …)` | `0xd0a9bf58` | Recipient not approved (`OrViolation`) |
+| `ConditionViolation(9, …)` | | Over the per-transaction limit |
+| `ConditionViolation(16, …)` | | Policy expired |
+| `ConditionViolation(17, key)` | | Over the periodic limit |
+| `ConditionViolation(2 or 3, …)` | | Wrong contract or function |
+| `NoMembership()` | `0xfd8e9f28` | Role revoked or rotated |
+| `NotAuthorized(address)` | `0x4a0bfec1` | Signer is not a member |
+| `HashAlreadyConsumed(bytes32)` | `0x9e1dc0c5` | Already executed or invalidated |
+
+## 8. Policy changes and revocation
+
+**Change policy** (one owner signature): set the allowance if the limit changed, scope the new role, then `assignRoles(agent, [old, new], [false, true])`.
+
+`setAllowance` overwrites the remaining balance. The new balance must be `max(0, newLimit − spentThisPeriod)` with the current period start preserved; otherwise a policy edit would silently refill the budget. The backend computes it from chain state when preparing the transaction. A payment landing between preparation and execution can be under-counted by that payment's amount.
+
+**Revoke**, from softest to hardest:
+
+| Method | Effect | Needs Wally |
+|---|---|---|
+| `assignRoles(agent, [role], [false])` | Agent loses its role | No |
+| Safe `disableModule(roles)` | No agent can act through Roles at all | No |
+| Owner moves the funds | Nothing left to spend | No |
+
+The owner can do all three from any Safe-compatible interface. The dashboard must always show the Safe, Roles and agent addresses and the role key so this is possible. **Pausing in Wally is not revocation**: see [SECURITY §4](SECURITY.md#4-emergency-revocation).
+
+## 9. Contract risks
+
+| Risk | Detail | Handling |
+|---|---|---|
+| **Roles had a critical exploit** | 2.1.0 accepted a *failed* ERC-1271 check as valid if it returned the magic bytes. Exploited 1 June 2026 ([post-mortem](https://engineering.gnosisguild.org/posts/zodiac-post-mortem)) | Pin 2.1.1; agent must be a plain account |
+| Rebuilding from source can reintroduce it | The Roles v2 repo applies the fix through a build-time patch script; its lockfile still names the unpatched library | Use the deployed mastercopy; never build our own |
+| Module bypasses the owner's threshold | True of every Safe module: a bug in Roles is a bug in the wallet | One module only; monitored; test funds only |
+| Misconfiguration | A wrong operator or parent index can silently widen access | Shared encoder, fork tests, on-chain read-back |
+| Signed payloads have no deadline | See [TRANSACTIONS §5](TRANSACTIONS.md#5-signed-payloads-stay-live) | Sign after decision; role rotation; expiry |
+| Periodic limit is a fixed window | Up to twice the limit across a boundary | Documented to users |
+| Roles v2 may stop receiving attention | Its team is moving to v3 under a restrictive licence | Open question [Q1](DECISIONS.md#open-questions-register) |
+
+**Upgradeability.** The Safe proxy's implementation can be changed only by a transaction the Safe itself executes, meaning the owner. Roles instances and the expiry contract are not upgradeable; moving to a new version means deploying a new Roles instance, enabling it and disabling the old one, all in one owner-signed batch.
+
+## 10. What has been verified
+
+During Phase 0 the design was run with `eth_simulateV1` against the live Base Sepolia contracts. Nothing was broadcast; keys were throwaway and the USDC balance was a simulation override.
+
+| Behaviour | Result |
+|---|---|
+| Relayer deploys Safe; one owner signature installs everything | Works; about 259k + 652k gas (one recipient) |
+| Relayed agent payment within policy | Works; about 181k gas |
+| Over cap, over budget, unapproved recipient, `approve()`, wrong signer, replay | All revert |
+| Agent calls Roles **directly**, bypassing Wally, outside policy | Reverts |
+| Agent calls Roles directly, *within* policy | **Succeeds**, as designed |
+| Agent tries to raise its own budget or enable a module | Reverts |
+| Expiry, using hand-written bytecode equivalent to §5 | Reverts at the expiry timestamp |
+| Role revoked, or module disabled | Agent reverts |
+| Policy update with role rotation | Old signed payload reverts; carried-over budget respected |
+| Same exploit call against 2.1.0 and 2.1.1 | 2.1.0 passes authentication; 2.1.1 rejects |
+| 10 and 50 recipients | Worst-case payment about 236k and 403k gas; setup about 859k and 1.78M |
+
+**Not verified:** real transactions, wallet-app signing screens, the Solidity version of the expiry contract, and audit coverage of the exact deployed bytecode. These are Phase 1 Day 1 tasks in [BUILD-PLAN](BUILD-PLAN.md).
