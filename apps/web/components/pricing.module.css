@@ -1,0 +1,3 @@
+.pricing { display: grid; grid-template-columns: 1.35fr 1fr; gap: 64px; align-items: start; padding-block: var(--section) clamp(56px, 6vw, 88px); }
+.pricing h2 { font-size: clamp(30px, 3.4vw, 42px); max-width: 14em; }
+@media (max-width: 800px) { .pricing { grid-template-columns: 1fr; gap: 20px; } }

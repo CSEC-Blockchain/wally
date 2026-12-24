@@ -1,0 +1,2 @@
+.layer { position: absolute; bottom: 0; left: 50%; width: max(100%, 1100px); max-width: none; height: auto; transform: translateX(-50%); pointer-events: none; user-select: none; }
+.front { z-index: 3; }

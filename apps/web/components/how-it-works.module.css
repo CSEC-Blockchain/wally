@@ -1,0 +1,19 @@
+.how { padding-bottom: var(--section); }
+.flow { --h: 220px; position: relative; margin-top: 24px; padding-top: calc(var(--h) + 28px); }
+.hill { position: absolute; inset: 0 0 auto 18px; width: calc(100% - 18px); height: var(--h); overflow: visible; }
+.fill { fill: var(--green-soft); mask-image: linear-gradient(#000, transparent); }
+.line { fill: none; stroke: var(--green-mid); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.flow ol { display: grid; grid-template-columns: repeat(4, 1fr); }
+.flow li { padding-right: 14px; }
+.flow h3 { font-size: 18px; text-wrap: wrap; }
+.flow p { max-width: 24ch; margin-top: 6px; color: var(--ink-2); font-size: 16px; }
+.marker { position: absolute; left: calc(18px + (100% - 18px) * var(--x)); top: calc(var(--h) * var(--y)); display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--green); color: #fff; font-size: 15px; font-weight: 500; box-shadow: 0 0 0 6px var(--paper); translate: -50% -50%; }
+@media (max-width: 860px) {
+  .flow { margin-top: 36px; padding: 0; }
+  .hill { display: none; }
+  .flow ol { grid-template-columns: 1fr; }
+  .flow li { position: relative; padding: 5px 0 34px 60px; }
+  .flow li:not(:last-child)::before { content: ""; position: absolute; left: 18px; top: 0; bottom: 0; width: 2px; background: var(--green-soft); }
+  .flow li:last-child { padding-bottom: 0; }
+  .marker { left: 19px; top: 19px; }
+}

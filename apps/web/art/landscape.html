@@ -1,0 +1,139 @@
+<!doctype html>
+<!--
+  Source of the Wally landscape artwork. Everything here is original and drawn in code.
+  To re-export: open this file in a browser, wait about 20 seconds, save both canvases as PNG,
+  then convert them to public/landscape-back.webp and public/landscape-front.webp.
+  The front layer is cropped to its bottom 300 pixels.
+-->
+<canvas id="back"></canvas><canvas id="front"></canvas>
+<script>
+const W = 2880, H = 1240;
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const R = (a, b) => a + rnd() * (b - a);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const rgb = (c, a = 1) => `rgba(${c.map((v) => clamp(v, 0, 255) | 0)},${a})`;
+const jit = (c, n) => { const d = R(-n, n); return [c[0] + d + R(-n, n) * 0.5, c[1] + d, c[2] + d + R(-n, n) * 0.5]; };
+const perm = Array.from({ length: 4096 }, rnd);
+const h2 = (x, y) => perm[((x * 57 + y * 131) % 4096 + 4096) % 4096];
+const sm = (t) => t * t * (3 - 2 * t);
+function noise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi), v = sm(y - yi);
+  const a = h2(xi, yi), b = h2(xi + 1, yi), c = h2(xi, yi + 1), d = h2(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const fbm = (x, y) => noise(x, y) * 0.55 + noise(x * 2.1, y * 2.1) * 0.3 + noise(x * 4.3, y * 4.3) * 0.15;
+
+function ctxOf(id) { const c = document.getElementById(id); c.width = W; c.height = H; const g = c.getContext("2d"); g.lineCap = "round"; return g; }
+
+function stroke(g, x, y, len, w, ang, col, a) {
+  const bx = Math.cos(ang) * len, by = Math.sin(ang) * len;
+  g.strokeStyle = rgb(col, a); g.lineWidth = w;
+  g.beginPath(); g.moveTo(x - bx / 2, y - by / 2);
+  g.quadraticCurveTo(x + R(-w, w), y + R(-w, w) * 0.6, x + bx / 2, y + by / 2); g.stroke();
+}
+
+// A hill: ridge(x) -> y, lit from the upper right, painted with contour-following strokes
+function hill(g, ridge, depth, pal, n, size) {
+  g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 6) g.lineTo(x, ridge(x)); g.lineTo(W, H); g.closePath();
+  const gr = g.createLinearGradient(0, H * 0.3, 0, H); gr.addColorStop(0, rgb(pal.mid)); gr.addColorStop(1, rgb(pal.dark)); g.fillStyle = gr; g.fill();
+  g.save(); g.clip();
+  for (let i = 0; i < n; i++) {
+    const x = R(-20, W + 20), top = ridge(x), t = Math.pow(rnd(), 1.35), y = top + t * depth;
+    const slope = (ridge(x + 24) - ridge(x - 24)) / 48;
+    const sun = clamp(0.5 + slope * 1.5 + (fbm(x / 420, y / 150 + 9) - 0.5) * 1.9 - t * 0.22);
+    let c = sun > 0.5 ? mix(pal.mid, pal.light, (sun - 0.5) * 2) : mix(pal.dark, pal.mid, sun * 2);
+    const s = size * (0.55 + t * 0.9);
+    stroke(g, x, y, R(16, 46) * s, R(2.5, 8) * s, Math.atan(slope * (1 - t * 0.6)) + R(-0.13, 0.13), jit(c, 7), R(0.28, 0.7));
+  }
+  g.restore();
+  // soft light on the crest
+  for (let x = 0; x < W; x += 5) { const sl = (ridge(x + 24) - ridge(x - 24)) / 48; if (rnd() < 0.55) stroke(g, x, ridge(x) + R(1, 6) * size, R(14, 34) * size, R(1.5, 4) * size, Math.atan(sl), jit(pal.light, 8), clamp(0.3 + sl * 1.6, 0.06, 0.65)); }
+}
+
+function tree(g, x, y, s, pal) {
+  // ground shadow
+  for (let i = 0; i < 10; i++) stroke(g, x - s * R(0, 0.9), y + R(-0.04, 0.1) * s, s * R(0.4, 0.9), s * 0.07, 0.03, pal.dark, 0.16);
+  const lobes = Array.from({ length: 6 }, (_, i) => [x + R(-0.42, 0.42) * s, y - s * R(0.3, 0.92), s * R(0.2, 0.36)]);
+  lobes.push([x, y - s * 0.42, s * 0.42]);
+  lobes.sort((a, b) => a[1] - b[1]);
+  for (const [lx, ly, r] of lobes) for (let i = 0; i < 46; i++) {
+    const a = R(0, 6.283), d = Math.sqrt(rnd()) * r, px = lx + Math.cos(a) * d, py = ly + Math.sin(a) * d * 0.86;
+    const lit = clamp(0.42 + (px - lx) / r * 0.3 - (py - ly) / r * 0.52 + R(-0.16, 0.16));
+    const c = lit > 0.5 ? mix(pal.mid, pal.light, (lit - 0.5) * 1.8) : mix(pal.dark, pal.mid, lit * 2);
+    stroke(g, px, py, r * R(0.12, 0.3), r * R(0.12, 0.26), R(-0.9, 0.9), jit(c, 8), R(0.55, 0.92));
+  }
+}
+function grove(g, ridge, x0, x1, n, s, pal, off = 0) {
+  const t = Array.from({ length: n }, () => [R(x0, x1), rnd()]).map(([x, k]) => [x, ridge(x) + off + k * s * 0.45, s * R(0.6, 1.25)]).sort((a, b) => a[1] - b[1]);
+  for (const [x, y, k] of t) tree(g, x, y, k, pal);
+}
+function poplar(g, x, y, h, pal) {
+  for (let i = 0; i < 90; i++) { const t = rnd(), w = h * 0.13 * Math.sin(Math.PI * Math.pow(t, 0.7)) + 1, dx = R(-1, 1);
+    const lit = clamp(0.45 + dx * 0.4); stroke(g, x + dx * w, y - t * h, h * 0.07, h * 0.035, -1.4 + R(-0.3, 0.3), jit(lit > 0.5 ? mix(pal.mid, pal.light, (lit - .5) * 2) : mix(pal.dark, pal.mid, lit * 2), 7), 0.8); }
+}
+
+const FL = [[250, 250, 244], [250, 250, 244], [246, 226, 150], [150, 176, 222], [178, 196, 232], [236, 178, 168]];
+function flowers(g, n, yMin, yMax, density, sz) {
+  for (let i = 0; i < n; i++) {
+    const x = R(0, W), y = R(yMin(x), yMax), p = fbm(x / 210 + 40, y / 90); if (p < density) continue;
+    const k = (y - 700) / 540, s = sz * (0.35 + clamp(k) * 1.1) * R(0.6, 1.2), c = FL[(noise(x / 160, y / 80 + 70) * 5.2 + R(0, 1.6)) % 6 | 0];
+    for (let j = 0; j < 4; j++) { g.fillStyle = rgb(jit(c, 9), 0.85); g.beginPath(); g.ellipse(x + R(-s, s), y + R(-s, s) * 0.6, s * R(0.5, 0.95), s * R(0.35, 0.7), R(0, 3), 0, 7); g.fill(); }
+  }
+}
+function grass(g, n, y0, y1, len, pal, a0) {
+  const b = Array.from({ length: n }, () => [R(-20, W + 20), y0 + (y1 - y0) * Math.pow(rnd(), 0.8)]).sort((a, b) => a[1] - b[1]);
+  for (const [x, y] of b) {
+    const k = clamp((y - y0) / (y1 - y0)), l = len * (0.4 + k) * R(0.6, 1.25), lean = (noise(x / 260, y / 200) - 0.42) * l * 0.9 + R(-0.12, 0.12) * l;
+    const lit = clamp(fbm(x / 340, y / 170 + 3) * 1.25 - 0.1 + R(-0.18, 0.18) - k * 0.12), c = lit > 0.5 ? mix(pal.mid, pal.light, (lit - 0.5) * 2) : mix(pal.dark, pal.mid, lit * 2);
+    g.strokeStyle = rgb(jit(c, 8), a0 * R(0.6, 1)); g.lineWidth = (1.1 + k * 2.6) * R(0.6, 1.2);
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.25, y - l * 0.6, x + lean, y - l); g.stroke();
+  }
+}
+
+const P = {
+  far:  { light: [205, 220, 226], mid: [178, 199, 211], dark: [160, 185, 199] },
+  far2: { light: [196, 214, 200], mid: [160, 187, 178], dark: [136, 167, 162] },
+  h1:   { light: [207, 217, 158], mid: [151, 180, 128], dark: [106, 146, 113] },
+  h2:   { light: [214, 219, 142], mid: [138, 170, 104], dark: [84, 128, 88] },
+  h3:   { light: [203, 212, 122], mid: [114, 153, 84], dark: [58, 104, 68] },
+  mead: { light: [190, 204, 112], mid: [98, 142, 76], dark: [42, 88, 58] },
+  tr1:  { light: [168, 191, 138], mid: [106, 143, 110], dark: [68, 108, 92] },
+  tr2:  { light: [176, 193, 104], mid: [82, 124, 74], dark: [34, 74, 56] },
+};
+const r0 = (x) => 520 - 74 * Math.exp(-(((x - 610) / 330) ** 2)) - 105 * Math.exp(-(((x - 2230) / 420) ** 2)) - 34 * fbm(x / 210, 1) - 16 * noise(x / 60, 5);
+const r1 = (x) => 575 - 46 * Math.sin(x / 520 + 0.6) - 40 * fbm(x / 420, 20);
+const r2 = (x) => 640 - 118 * Math.exp(-(((x - 2330) / 640) ** 2)) - 58 * Math.exp(-(((x - 330) / 420) ** 2)) - 14 * fbm(x / 300, 30);
+const r3 = (x) => 742 - 128 * Math.exp(-(((x - 180) / 600) ** 2)) - 52 * Math.exp(-(((x - 2700) / 420) ** 2)) + 34 * Math.exp(-(((x - 1450) / 600) ** 2)) - 14 * fbm(x / 260, 44);
+const r4 = (x) => 872 - 92 * Math.exp(-(((x - 2560) / 720) ** 2)) - 26 * Math.exp(-(((x - 300) / 460) ** 2)) - 12 * fbm(x / 240, 60);
+
+function paint() {
+  const g = ctxOf("back");
+  // clouds: soft white masses with a pale blue sky behind, fading to transparent at the top
+  const sky = g.createLinearGradient(0, 0, 0, 640); sky.addColorStop(0, "rgba(214,229,241,0)"); sky.addColorStop(0.45, "rgba(212,228,241,.55)"); sky.addColorStop(1, "rgba(226,237,240,1)");
+  g.fillStyle = sky; g.fillRect(0, 0, W, 640);
+  g.filter = "blur(9px)";
+  for (const [cx, cy, s] of [[250, 372, 1.15], [760, 440, .7], [2080, 392, .85], [2650, 330, 1.25], [1420, 455, .8]])
+    for (let i = 0; i < 95; i++) { const a = R(-1, 1), px = cx + a * 270 * s, py = cy - (1 - a * a) * R(0, 88) * s + R(-6, 16); g.fillStyle = rgb(mix([255, 255, 255], [222, 232, 240], clamp((py - cy + 40) / 90)), R(.2, .5)); g.beginPath(); g.ellipse(px, py, R(22, 62) * s, R(13, 34) * s, 0, 0, 7); g.fill(); }
+  g.filter = "none";
+  hill(g, r0, 160, P.far, 5200, 1);
+  hill(g, r1, 130, P.far2, 5200, .9);
+  grove(g, r1, 900, 1330, 30, 20, P.tr1, 22); grove(g, r1, 1650, 1900, 18, 18, P.tr1, 26);
+  hill(g, r2, 230, P.h1, 11000, 1);
+  grove(g, r2, 0, 420, 46, 40, P.tr1, 10); grove(g, r2, 1500, 1800, 26, 32, P.tr1, 16); grove(g, r2, 2560, 2880, 30, 40, P.tr1, 14); grove(g, r2, 2050, 2170, 8, 32, P.tr1, 40);
+  for (let i = 0; i < 6; i++) poplar(g, 1935 + i * 27 + R(-5, 5), r2(1935 + i * 27) + 20, R(56, 84), P.tr1);
+  hill(g, r3, 250, P.h2, 13000, 1.25);
+  grove(g, r3, 560, 1010, 34, 52, P.tr2, 12); grove(g, r3, 2420, 2900, 34, 58, P.tr2, 14); grove(g, r3, 90, 270, 9, 60, P.tr2, 58);
+  for (let i = 0; i < 4; i++) poplar(g, 1080 + i * 36 + R(-7, 7), r3(1080 + i * 36) + 18, R(84, 122), P.tr2);
+  hill(g, r4, 400, P.h3, 17000, 1.6);
+  grove(g, r4, -40, 250, 13, 118, P.tr2, 22); grove(g, r4, 2660, 2920, 9, 96, P.tr2, 26);
+  grass(g, 15000, 900, H + 20, 26, P.mead, .62);
+  flowers(g, 6200, (x) => r4(x) + 60, H, .57, 3.6);
+
+  const f = ctxOf("front");
+  grass(f, 15000, 1120, H + 60, 78, P.mead, .95);
+  flowers(f, 1500, () => 1085, H, .57, 5.6);
+}
+paint(); document.title = "done";
+</script>

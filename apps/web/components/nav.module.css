@@ -1,0 +1,28 @@
+.header { position: sticky; top: 0; z-index: 20; background: rgb(253 253 251 / 0.94); }
+.nav { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 72px; }
+.nav > a { display: flex; justify-self: start; }
+.links { display: flex; gap: 32px; font-size: 14.5px; }
+.links a, .login { color: var(--ink-2); transition: color 0.15s; }
+.links a { padding: 8px 0; }
+.links a:hover, .login:hover { color: var(--ink); }
+.actions { justify-self: end; display: flex; align-items: center; gap: 8px; }
+.login, .menuButton { border: 0; background: none; cursor: pointer; }
+.login { padding: 10px 14px; font-size: 14.5px; }
+.menuButton { display: none; width: 44px; height: 44px; place-items: center; margin-right: -10px; }
+
+.note, .menu {
+  position: fixed; inset: 68px max(24px, calc(50vw - 580px)) auto auto; margin: 0; border: 0;
+  background: var(--surface); color: var(--ink); border-radius: 16px; box-shadow: var(--shadow-panel);
+}
+.note { width: 300px; max-width: calc(100vw - 40px); padding: 18px 20px; font-size: 14.5px; line-height: 1.5; }
+.note strong { font-weight: 500; }
+.note p { margin-top: 4px; color: var(--ink-2); }
+.menu { inset: 68px 20px auto; width: auto; padding: 8px; }
+.menu a, .menu button { display: block; width: 100%; padding: 13px 14px; border: 0; background: none; border-radius: 10px; text-align: left; font-size: 17px; }
+.menu a:hover, .menu button:hover { background: var(--paper-2); }
+
+@media (max-width: 860px) {
+  .nav { grid-template-columns: 1fr auto; height: 64px; }
+  .links, .login { display: none; }
+  .menuButton { display: grid; }
+}
