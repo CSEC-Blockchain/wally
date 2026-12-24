@@ -1,6 +1,6 @@
 # Wally: Landing Page Brief
 
-Content and direction only. **Do not build in Phase 0.** Wally is a specification today, and the page must say so.
+Content and direction for the page in `apps/web`. Wally itself is still a specification, and the page must say so.
 
 ## 1. Positioning
 
@@ -18,10 +18,10 @@ Avoid comparing by name with Coinbase, Privy or Turnkey until assumption [A7](DE
 
 ## 3. Messaging hierarchy
 
-1. **Headline:** The wallet layer for AI agents.
-2. **Subhead:** Give your agent a wallet it can use, with limits it can't change.
+1. **Headline:** Money for agents. Rules for humans.
+2. **Subhead:** Programmable wallets that let AI agents move money autonomously, within limits you control.
 3. **Proof idea:** The limits live in the wallet, not in the prompt.
-4. **Status, always visible near the headline:** *In development. Testnet MVP planned for Base Sepolia.*
+4. **Status, always visible near the headline:** *In development. Testnet preview planned for Base Sepolia.*
 
 Tone: plain, precise, calm. No "revolutionary", "bank-grade", "unhackable" or "trustless".
 
@@ -29,19 +29,17 @@ Tone: plain, precise, calm. No "revolutionary", "bank-grade", "unhackable" or "t
 
 | # | Section | Content |
 |---|---|---|
-| 1 | Hero | Headline, subhead, status label, primary CTA, one diagram |
-| 2 | The problem | "An agent with a private key has no limits. An agent with limits in its prompt has suggestions." |
-| 3 | How it will work | Three steps: set limits → agent pays → you approve exceptions |
-| 4 | What enforces what | The four labels, with a short table from [POLICY-ENGINE §2](POLICY-ENGINE.md#2-what-enforces-each-policy) |
-| 5 | For developers | Code sample labelled **"Proposed API"** |
-| 6 | Architecture | Simplified system diagram; link to docs |
-| 7 | Security approach | What we protect against, and what we do not |
-| 8 | Status and roadmap | Designed / Building / Later |
-| 9 | Closing CTA and footer | Repeat CTA, GitHub, docs |
+| 1 | Hero | Headline, subhead, CTAs, status line, interactive concept preview standing in a landscape |
+| 2 | The problem | A private key, rules in the prompt, rules in the wallet |
+| 3 | Product | Wallets, policies, approvals, monitoring; link to [POLICY-ENGINE §2](POLICY-ENGINE.md#2-what-enforces-each-policy) |
+| 4 | How it works | Create, fund, define permissions, transact |
+| 5 | Developers | Code sample labelled **"Proposed syntax"**; links to the API, architecture and threat model |
+| 6 | Pricing | States that pricing is not set |
+| 7 | Closing CTA and footer | Early access, documentation, social placeholders |
 
 ## 5. Feature descriptions
 
-All in the future tense until shipped.
+The page must state near these that they are in development.
 
 | Feature | Copy | Label |
 |---|---|---|
@@ -56,10 +54,11 @@ All in the future tense until shipped.
 
 ## 6. CTA strategy
 
-- **Primary:** *Join the developer preview*. An email field and one optional question: "What will your agent pay for?" The answers feed open question Q7.
-- **Secondary:** *Read the architecture*, linking to the public docs.
+- **Primary:** *Get early access*. There is no waitlist backend yet, so it opens a prefilled public GitHub issue asking "What will your agent pay for?", and says so. The answers feed open question Q7.
+- **Secondary:** *Explore the product*, and *Explore developer docs*, linking to the public docs.
+- *Log in* explains that accounts are not open yet. It must not show a form.
 - Do not use "Get started", "Launch app" or "Create wallet" until those exist.
-- Collecting emails needs a privacy notice.
+- Replacing the GitHub issue with an email form needs a privacy notice.
 
 ## 7. Claims
 
@@ -91,17 +90,14 @@ All in the future tense until shipped.
 
 | Element | Direction |
 |---|---|
-| Mood | Premium, minimal, developer-first, dark by default |
-| Background | Near-black, about `#0A0A0B`; raised surfaces about `#111113` |
-| Text | Off-white about `#EDEDEF`; secondary about `#A0A0AB` |
-| Accent | One restrained blue-violet, about `#6E7BFF`, for links, focus and the "allowed" path |
-| Gradients | One faint glow behind the hero at most |
-| Type | Geist Sans and Geist Mono; mono for addresses, amounts and code |
-| Layout | Generous spacing, 1-pixel hairline borders, narrow text column |
-| Imagery | Technical line diagrams and product UI. No coins, chains, robots or 3D objects |
-| Motion | One purposeful animation: a payment meeting its limit. Respect reduced-motion settings |
-| Accessibility | WCAG AA contrast; never rely on colour alone for allowed or rejected |
+| Mood | Calm, spacious, premium; fintech meets developer infrastructure. Light theme |
+| Background | Warm off-white `#FDFDFB`; tinted surfaces `#F4F5F0`; one deep green section `#10241B` |
+| Text | Near-black `#131714`; secondary `#545C56` |
+| Accent | Muted green `#1D4D38` and `#4A7D5F`; blue `#3D6493` used sparingly |
+| Status colours | Green approved, amber needs approval, red rejected, always with an icon and a word |
+| Type | Geist Sans; Geist Mono for addresses, times and code |
+| Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Product UI built in CSS. No coins, chains, robots or rockets |
+| Motion | Hero entrance, gentle settle on scroll. Respect reduced-motion settings |
+| Accessibility | WCAG AA contrast; never rely on colour alone for approved or rejected |
 
-Product UI shown before launch must be labelled **"Concept"**.
-
-**Hero diagram:** agent → *limits* → wallet → recipient, with a second path that skips Wally and stops at the same limits. It tells the whole story in one picture.
+Product UI shown before launch must be labelled **"Concept preview"**. Its sample data must follow the rules in [POLICY-ENGINE](POLICY-ENGINE.md).

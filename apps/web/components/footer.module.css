@@ -1,0 +1,11 @@
+.footer { padding-block: 72px 32px; background: var(--green-deep); color: #f3f6f0; font-size: 15.5px; }
+.footer :focus-visible { outline-color: #a9d0b4; }
+.grid { display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr; gap: 40px; }
+.about p { max-width: 34ch; margin-top: 16px; color: #a5b7ab; }
+.footer h2 { font-size: 15.5px; letter-spacing: -0.01em; line-height: 1.5; }
+.footer ul { margin-top: 10px; color: #b4c4b9; }
+.footer li a, .footer li span { display: inline-block; padding: 5px 0; }
+.footer li span { color: #8fa396; }
+.footer li a:hover { color: #fff; }
+.legal { margin-top: 64px; padding-top: 24px; border-top: 1px solid rgb(255 255 255 / 0.13); font-size: 14px; color: #98ab9e; }
+@media (max-width: 800px) { .grid { grid-template-columns: 1fr 1fr; } .about { grid-column: 1 / -1; } }
