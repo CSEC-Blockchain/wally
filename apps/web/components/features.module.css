@@ -5,7 +5,7 @@
 .tile { display: flex; flex-direction: column; grid-column: span 5; padding: 12px 12px 30px; border-radius: 26px; background: var(--paper-2); }
 .tile:nth-child(4n + 1), .tile:nth-child(4n) { grid-column: span 7; }
 .tile h3, .tile > p { padding-inline: 18px; }
-.tile h3 { margin-top: 24px; font-family: var(--serif); font-size: 27px; font-weight: 400; letter-spacing: -0.018em; }
+.tile h3 { margin-top: 24px; font-family: var(--display); font-size: 25px; font-weight: 400; letter-spacing: -0.018em; }
 .tile > p { max-width: 46ch; margin-top: 8px; color: var(--ink-2); font-size: 16px; }
 .art { flex: 1; display: grid; place-items: center; min-height: 264px; padding: 28px; border-radius: 18px; background: linear-gradient(#e9efe6, #e2eae5); font-size: 15px; line-height: 1.35; }
 .art > * { width: 100%; }

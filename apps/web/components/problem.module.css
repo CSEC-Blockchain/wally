@@ -3,7 +3,7 @@
 .problem dl { margin-top: clamp(48px, 6vw, 80px); }
 .problem dl > div { display: grid; grid-template-columns: 1.35fr 1fr; gap: 64px; padding: 28px 0; border-top: 1px solid var(--line); }
 .problem dl > div:last-child { border-bottom: 1px solid var(--line); }
-.problem dt { font-family: var(--serif); font-size: clamp(27px, 2.8vw, 35px); letter-spacing: -0.02em; line-height: 1.2; color: var(--ink-3); }
+.problem dt { font-family: var(--display); font-size: clamp(25px, 2.6vw, 32px); letter-spacing: -0.02em; line-height: 1.2; color: var(--ink-3); }
 .problem dd { color: var(--ink-2); }
 .problem strong { font-weight: 500; color: var(--ink); }
 .problem .wally dt { color: var(--green); }

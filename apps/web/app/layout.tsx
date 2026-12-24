@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import { Newsreader } from "next/font/google";
+import { Marcellus } from "next/font/google";
 import "./globals.css";
 
-const newsreader = Newsreader({ subsets: ["latin"], axes: ["opsz"], variable: "--font-newsreader" });
+const marcellus = Marcellus({ subsets: ["latin"], weight: "400", variable: "--font-marcellus" });
 
 export const metadata: Metadata = {
   title: "Wally | The wallet layer for AI agents",
@@ -21,7 +21,7 @@ export const viewport: Viewport = { themeColor: "#fdfdfb" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable} ${newsreader.variable}`} data-scroll-behavior="smooth">
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable} ${marcellus.variable}`} data-scroll-behavior="smooth">
       <body>{children}</body>
     </html>
   );

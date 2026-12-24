@@ -95,7 +95,7 @@ The page must state near these that they are in development.
 | Text | Near-black `#131714`; secondary `#545C56` |
 | Accent | Muted green `#1D4D38` and `#4A7D5F`; blue `#3D6493` used sparingly |
 | Status colours | Green approved, amber needs approval, red rejected, always with an icon and a word |
-| Type | Newsreader for headlines; Geist Sans for text and interface; Geist Mono for addresses, times and code |
+| Type | Marcellus for headlines; Geist Sans for text and interface; Geist Mono for addresses, times and code |
 | Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Product UI built in CSS. No coins, chains, robots or rockets |
 | Motion | Hero entrance, gentle settle on scroll. Respect reduced-motion settings |
 | Accessibility | WCAG AA contrast; never rely on colour alone for approved or rejected |
