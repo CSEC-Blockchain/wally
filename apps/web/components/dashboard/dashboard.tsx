@@ -6,7 +6,7 @@ import { BrandIcon } from "@/components/brand-icon";
 import { Logo } from "@/components/logo";
 import { type Agent, ApiError, type User, type Wallet, api } from "@/lib/api";
 import { type BrowserWallet, explain, network, signIn, watchWallets } from "@/lib/browser-wallet";
-import { Button, Field, Message, Status, short, useAction } from "./parts";
+import { Button, Field, Message, Status, short, useAction, useNewest } from "./parts";
 import { WalletDetail } from "./wallet-detail";
 import styles from "./dashboard.module.css";
 
@@ -88,15 +88,18 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
 
+  const newest = useNewest();
   const reload = useCallback(async () => {
+    const isNewest = newest();
     try {
       const [w, a] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents")]);
+      if (!isNewest("wallets")) return;
       setWallets(w.data); setAgents(a.data); setError("");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onSignedOut();
-      else setError(explain(e));
+      else if (isNewest("wallets")) setError(explain(e));
     }
-  }, [onSignedOut]);
+  }, [onSignedOut, newest]);
   const deploying = wallets?.some((w) => w.status === "deploying") ?? false;
   useEffect(() => {
     const first = setTimeout(reload, 0);

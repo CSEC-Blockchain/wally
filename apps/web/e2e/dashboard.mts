@@ -61,6 +61,19 @@ async function openAs(owner: { key: ReturnType<typeof account>; reject?: boolean
 const shoot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
 const visible = async (page: Page, text: string | RegExp, timeout = 15_000) => page.getByText(text).first().waitFor({ timeout }).then(() => true, () => false);
 const press = (page: Page, name: string | RegExp) => page.getByRole("button", { name }).first().click();
+/**
+ * Changes the API's replies until the returned function is called. The route itself stays in place:
+ * Playwright breaks replies still being changed when a route is removed, which crashed the run.
+ */
+async function fakeReplies(page: Page, url: string, change: (body: Record<string, unknown>) => unknown) {
+  let on = true;
+  await page.route(url, async (route) => {
+    if (!on) return route.continue();
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: change(await res.json()) });
+  });
+  return () => { on = false; };
+}
 
 try {
   for (let i = 0; !(await fetch(URL).then((r) => r.ok, () => false)); i++) { if (i > 100) throw new Error("The site did not start"); await new Promise((r) => setTimeout(r, 100)); }
@@ -105,15 +118,12 @@ try {
   check("agent linked", await visible(page, "Has access", 30_000));
   check("the page says the agent cannot pay anyone", await visible(page, "It cannot pay anyone."));
   // Hold the page in its waiting state. Two endpoints every two seconds is about eight requests.
-  await page.route("**/delegation", async (route) => {
-    const res = await route.fetch(); const body = await res.json();
-    await route.fulfill({ response: res, json: { ...body, ownerActions: [{ id: "act_x", kind: "revoke_agent", status: "submitted" }] } });
-  });
+  const stopWaiting = await fakeReplies(page, "**/delegation", (body) => ({ ...body, ownerActions: [{ id: "act_x", kind: "revoke_agent", status: "submitted" }] }));
   await visible(page, "Removing access on Base Sepolia", 20_000);
   const start = requests.length;
   await page.waitForTimeout(6_000);
   check("waiting polls steadily and does not flood the API", requests.length - start >= 4 && requests.length - start <= 12, `${requests.length - start} requests in 6 seconds`);
-  await page.unroute("**/delegation");
+  stopWaiting();
   await page.getByRole("button", { name: "Remove access" }).waitFor();
   await page.getByText("Remove access without Wally").click();
   check("shows what is needed to act without Wally", await visible(page, "Module to remove"));
@@ -136,26 +146,20 @@ try {
 
   // A lying API: the transaction to sign secretly makes someone else an owner.
   await page.getByRole("combobox", { name: "Agent" }).selectOption({ label: "Trip planner" });
-  await page.route("**/prepare", async (route) => {
-    const res = await route.fetch(); const body = await res.json();
-    body.safeTx = { ...body.safeTx, to: `0x${row.address}`, operation: 0, data: `0x0d582f13${"0".repeat(24)}${agent.address.slice(2)}${"0".repeat(63)}1` };
-    await route.fulfill({ response: res, json: body });
-  });
+  const stopTampering = await fakeReplies(page, "**/prepare", (body) => ({
+    ...body, safeTx: { ...body.safeTx as object, to: `0x${row.address}`, operation: 0, data: `0x0d582f13${"0".repeat(24)}${agent.address.slice(2)}${"0".repeat(63)}1` },
+  }));
   await press(page, "Review access");
   check("a tampered transaction is refused, with nothing to sign", await visible(page, "Refusing to describe this transaction") && await page.getByRole("button", { name: /Sign with/ }).count() === 0);
-  await page.unroute("**/prepare");
+  stopTampering();
   await press(page, "Cancel");
   await visible(page, "Link an agent by its public address");
 
   // A lying API: another address in place of the wallet's.
-  await page.route("**/wallets?limit=100", async (route) => {
-    const res = await route.fetch(); const body = await res.json();
-    body.data[0].address = agent.address;
-    await route.fulfill({ response: res, json: body });
-  });
+  const stopSwapping = await fakeReplies(page, "**/wallets?limit=100", (body) => ({ ...body, data: (body.data as object[]).map((w) => ({ ...w, address: agent.address })) }));
   await page.reload();
   check("a swapped wallet address is caught", await visible(page, "does not match its owner"));
-  await page.unroute("**/wallets?limit=100");
+  stopSwapping();
 
   h.rpc.fault = "down";
   await page.reload();
@@ -176,6 +180,7 @@ try {
   failures++;
   console.error(error);
 } finally {
+  await Promise.all(browser.contexts().flatMap((c) => c.pages()).map((p) => p.unrouteAll({ behavior: "ignoreErrors" })));
   await browser.close();
   web.kill();
   await worker.stop();
