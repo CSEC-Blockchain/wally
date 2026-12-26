@@ -17,7 +17,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Wally is in development.** This repository contains the specification and the landing page. The wallet service, SDK and contracts are not built yet, and nothing here has been audited. The first release targets the Base Sepolia test network with test USDC only.
+> **Wally is in development.** You can run the wallet service yourself: create a wallet, link an agent and remove its access, all on the Base Sepolia test network. Agents **cannot spend yet**, spending policies and the SDK are not built, and nothing here has been audited.
 
 ## Why Wally
 
@@ -32,7 +32,9 @@ Wally is designed to move the limits into the wallet itself. The agent gets its 
 
 **Humans retain financial control. Agents receive limited, enforceable permissions.**
 
-## Planned capabilities
+## Capabilities
+
+Wallets and revocation work today on the test network. The rest is planned.
 
 - **Programmable wallets.** A dedicated stablecoin wallet for each agent, owned by a human.
 - **Spending policies.** Limits per payment and per day, approved recipients, and an expiry date.
@@ -99,14 +101,15 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Area | Status |
 |---|---|
 | Product and technical specification | Complete, open for review |
-| Core payment flow | Simulated against contracts deployed on Base Sepolia; no real transaction sent |
+| Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
+| Spending policies, payments, approvals | Not started. Simulated only |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
-| Contracts, API, SDK and dashboard | Not started |
+| SDK | Not started |
 | Mainnet | Not planned until an external security review is complete |
 
 ## Getting started
 
-You can run the landing page locally. You need [Node.js](https://nodejs.org) 22 and [pnpm](https://pnpm.io) 10.
+You need [Node.js](https://nodejs.org) 22 and [pnpm](https://pnpm.io) 10. The landing page needs nothing else.
 
 ```bash
 git clone https://github.com/CSEC-Blockchain/wally.git
@@ -117,18 +120,51 @@ pnpm dev
 
 Then open [localhost:3000](http://localhost:3000).
 
+### Run the wallet service
+
+You also need PostgreSQL 16 and a **new** key holding a little Base Sepolia ETH, which pays gas. Never reuse a key that controls anything else.
+
+1. Copy `apps/api/.env.example` to `apps/api/.env` and `apps/web/.env.example` to `apps/web/.env.local`, then fill them in. Set `WALLY_API_URL=http://localhost:4000`.
+2. Create the tables, then a login that has only the application's permissions:
+
+   ```bash
+   pnpm --filter @wally/api migrate
+   ```
+
+   ```sql
+   CREATE ROLE wally_api LOGIN PASSWORD '…' IN ROLE wally_app;
+   ```
+
+3. Start the API and worker, and in another terminal the site:
+
+   ```bash
+   pnpm dev:api
+   ```
+
+   ```bash
+   pnpm dev
+   ```
+
+The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WALLY_API_URL` that page does not exist.
+
 | Command | Purpose |
 |---|---|
 | `pnpm dev` | Start the development server |
 | `pnpm build` | Create a production build |
-| `pnpm lint` | Run ESLint |
+| `pnpm test` | Contract, encoder and API tests. Needs PostgreSQL in `TEST_DATABASE_URL` and network access: they run real contract code on a local copy of Base Sepolia |
+| `pnpm test:browser` | The dashboard in a real browser, with the real API behind it |
+| `pnpm --filter @wally/api verify-live` | The whole flow with real transactions on Base Sepolia |
+| `pnpm lint` | Run repository checks and ESLint |
 | `pnpm typecheck` | Check types |
 
 ### Repository layout
 
 ```
-apps/web    Landing page (Next.js, TypeScript); the dashboard will live here too
-docs        Product, architecture and security specification
+apps/web         Landing page and wallet dashboard (Next.js)
+apps/api         HTTP API and worker (Hono, PostgreSQL)
+packages/shared  Contract addresses, transaction encoding and decoding, chain reads
+contracts        The expiry condition, our only contract (Foundry)
+docs             Product, architecture and security specification
 ```
 
 ## Documentation
@@ -150,7 +186,7 @@ docs        Product, architecture and security specification
 
 Feedback on the specification is the most useful contribution right now. [Open an issue](https://github.com/CSEC-Blockchain/wally/issues) to question a decision or point out a gap.
 
-For code changes, branch from `main` as `feat/<short-description>`, run the lint, type and build commands above, and open a pull request into `main`. If a change departs from the specification, update the relevant document in the same pull request.
+For code changes, branch from `main` as `feat/<short-description>`, run the lint, type, test and build commands above, and open a pull request into `main`. If a change departs from the specification, update the relevant document in the same pull request.
 
 Please do not post undisclosed vulnerabilities in public issues.
 

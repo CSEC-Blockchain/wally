@@ -2,6 +2,14 @@
 
 PostgreSQL. The database stores intent, decisions and history. It is never the authority on balances or permissions ([ARCHITECTURE §2](ARCHITECTURE.md#2-component-responsibilities)).
 
+> **Phase 1** implements the tables in `apps/api/migrations`, which take precedence. Differences from the design below:
+>
+> - A wallet no longer needs an agent. `delegations` links one agent to one wallet with a role number, an expiry and its own status. Partial unique indexes allow one active and one pending link per wallet and per agent.
+> - `wallets.status` covers deployment only. Wallets also store the idempotency key and the last on-chain problem found.
+> - `delegation_checks` records each proof of access. `chain_submissions.subject_id` points to a wallet, owner action or check. Its raw transaction is saved before broadcasting.
+> - `policies`, `transactions`, `approval_requests`, webhooks and `chain_cursors` do not exist yet.
+> - The application connects as a member of `wally_app`, which cannot update or delete audit events, or delete any wallet record.
+
 ## 1. Entity relationships
 
 ```mermaid

@@ -1,6 +1,6 @@
 # Wally: Backend and API Specification
 
-Proposed design for Phase 1. Base path `/v1`, JSON over HTTPS. Types live as Zod schemas in `packages/shared`.
+Base path `/v1`, JSON over HTTPS. **Section 5 lists what is implemented** (Phase 1). Sections 3 and 4 also describe later phases, and section 5 takes precedence where they differ.
 
 ## 1. Conventions
 
@@ -222,3 +222,37 @@ type Approval = { id: string; transactionId: string; status: "pending" | "approv
 | Verify every signature before spending gas | Treat its own policy check as a guarantee |
 
 **Rate limits (initial):** 60 transaction requests per minute per agent; 600 requests per minute per project; 10 per minute per IP on `/auth/*`. At most 20 transactions per wallet in non-final states.
+
+## 5. Implemented in Phase 1
+
+**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, policies, payments, approvals, pausing and webhooks.
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /auth/nonce`, `/auth/verify`, `/auth/logout` | none, none, S | Sign-In with Ethereum. The message must name this site, this chain and a single-use nonce |
+| `GET /me` | S | The signed-in owner |
+| `POST /agents`, `GET /agents`, `GET /agents/{id}` | S | Register and read agents |
+| `POST /agents/{id}/disable` | S | Stops the agent's API keys. `onChainAccess` stays true until revocation |
+| `POST /agents/{id}/api-keys`, `DELETE /api-keys/{id}` | S | Issue (shown once) and revoke agent keys |
+| `POST /wallets` | S | `{ name, chainId? }` with an `Idempotency-Key` header. Reserves an address, sends nothing. 201, or 200 for a repeat |
+| `GET /wallets`, `GET /wallets/{id}` | S; the second also A | Metadata and deployment status |
+| `POST /wallets/{id}/deploy` | S | 202. Repeating it is harmless |
+| `GET /wallets/{id}/balance` | S, A | `{ usdc, blockNumber, asOf }`, read from the chain on every call |
+| `GET /wallets/{id}/events` | S | The wallet's last 50 audit events |
+| `POST /wallets/{id}/delegation` | S | `{ agentId, expiresAt }`. Creates a link and the owner action to sign |
+| `GET /wallets/{id}/delegation` | S, A | Stored record plus `onChain`: whether the chain authorises the agent now |
+| `POST /wallets/{id}/delegation/revoke` | S | Creates the revocation for the owner to sign |
+| `POST /wallets/{id}/delegation/check` | A | Returns the one call the agent must sign to prove its access |
+| `GET /delegation-checks/{id}`, `POST …/signature` | A | Submit that signature once; the worker relays it |
+| `GET /owner-actions/{id}`, `POST …/prepare`, `/signature`, `/cancel` | S | As in section 3.5. Kinds: `link_agent`, `revoke_agent` |
+
+```ts
+type WalletStatus = "undeployed" | "deploying" | "deployed" | "deploy_failed";
+type DelegationStatus = "awaiting_signature" | "submitted" | "active" | "revoked" | "failed" | "cancelled";
+```
+
+- `undeployed`: the address is known and can receive funds, but holds no code. `deployed` and `active` are set only after reading the chain back.
+- An expired delegation stays `active` in the database. `onChain.reason` is `expired`, because the chain's clock decides.
+- An agent sees only the wallet it is linked to. Any other wallet is a 404.
+- If the chain cannot be read, the answer is 503 `chain_unavailable`, never an old value.
+- **Limits:** 20 per minute per IP on `/auth/*`; 300 requests and 40 changes per minute per caller; 10 checks per hour per agent; 10 wallets per project; access for 5 minutes to 90 days. Counters are held in memory, so they apply per API process.

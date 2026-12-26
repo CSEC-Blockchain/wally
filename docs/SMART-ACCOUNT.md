@@ -34,7 +34,9 @@ Base Sepolia, chain ID **84532**. Code presence at each address was checked by R
 | **Roles Modifier 2.1.1** mastercopy | `0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5` |
 | Zodiac ModuleProxyFactory | `0x000000000000aDdB49795b0f9bA5BC298cDda236` |
 | USDC (6 decimals) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
-| Wally expiry condition | To be deployed in Phase 1 |
+| Wally expiry condition | `0x988f1f2eF456E06952E91D9217A94CCddE0A7Dc4` ([deployment](https://sepolia.basescan.org/tx/0x97d0b41fde6f2aa5d512d8b3851662b6efe8085d56d07daff0f71a4ddc4c6a8f), 2026-12-26) |
+
+The code uses these from one place, `packages/shared/src/chain.ts`, together with the expected code hash of each. The API and worker refuse to start if the chain ID or any hash differs. The four Safe hashes match those Safe publishes. The Roles mastercopy's source is not verified on the Base Sepolia explorer, so its hash proves only that the code has not changed since we recorded it.
 
 > **Never use Roles 2.1.0 at `0x9646fDAD06d3e24444381f44362a3B0eB343D337`.** It is also deployed on Base Sepolia, still appears in older material, and has a critical authentication bypass (§9). CI must fail if this address appears in code.
 
@@ -60,6 +62,8 @@ flowchart LR
 | Transaction unwrappers | None registered | Batched calls are refused rather than parsed |
 
 The agent address must have **no contract code** when registered. The 2.1.0 exploit only affected contract members, so using plain accounts adds a second layer of protection. An EIP-7702 delegation counts as code and is refused.
+
+The **owner** may have an EIP-7702 delegation, because some wallet apps add one and Safe still accepts the account's own signature. Owners that are contracts are refused.
 
 ## 5. Permission model
 
@@ -206,4 +210,32 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 | Same exploit call against 2.1.0 and 2.1.1 | 2.1.0 passes authentication; 2.1.1 rejects |
 | 10 and 50 recipients | Worst-case payment about 236k and 403k gas; setup about 859k and 1.78M |
 
-**Not verified:** real transactions, wallet-app signing screens, the Solidity version of the expiry contract, and audit coverage of the exact deployed bytecode. These are Phase 1 Day 1 tasks in [BUILD-PLAN](BUILD-PLAN.md).
+**Phase 1** (2026-12-26) ran the link-only role of §11 with the compiled Solidity expiry contract, first on a local fork and then with **real transactions on Base Sepolia**. All 16 live checks passed: deploy, link, prove, replace and revoke were broadcast; the forbidden calls were signed and run against the live contracts without being broadcast.
+
+| Live transaction | Gas |
+|---|---|
+| [Deploy the Safe](https://sepolia.basescan.org/tx/0x3bbcadf4bdf3b4ea6b907dfbbb20b1575050459c476abb2d161672bd11c2c4b9) | 259,231 |
+| [Owner links an agent](https://sepolia.basescan.org/tx/0x2a393bbb14f3f5e2fe43201e7b23eec4d95ce95849206cbdac12f814cbcd0544) | 547,451 |
+| [Agent proves its access](https://sepolia.basescan.org/tx/0x5e57cd4cf7b0eb772d09b0ead297104c69209f98aab3a00cbeaabb127c425cae) | 149,932 |
+| [Owner replaces the agent](https://sepolia.basescan.org/tx/0xbd9e2ee2de42ea839e086747442e377425e379b49315f1a708535e288e964fd4) | 346,022 |
+| [Owner revokes the agent](https://sepolia.basescan.org/tx/0x8e80519a2fc596d2da672bebb8e3d3c4813fa3d4ba328170e0432d793b4d2309) | 75,370 |
+
+**Still not verified:** wallet-app signing screens (A2), real transactions with the full spending policy of §5, and audit coverage of the exact deployed bytecode.
+
+## 11. The Phase 1 role: link only
+
+Phase 1 links an agent without letting it spend. The role's key is `link-<n>`, where `n` grows with every link, and it permits exactly one call:
+
+| Condition | Value |
+|---|---|
+| Target and function | USDC `transfer`, no ETH, no delegatecall |
+| Recipient | The wallet's owner |
+| Amount | Exactly 0 |
+| Time | Before the expiry, through the expiry condition |
+
+The agent proves it holds the delegated key by signing this call. It moves nothing. There is no allowance. Phase 2 replaces the role with the `agent-v<n>` policy role of §5, using one owner signature and the same rotation as a policy change.
+
+Two behaviours to design around:
+
+- Deploying a Safe that already exists reverts and can burn all the gas it is given. The worker checks for code, simulates, and uses a fixed gas limit.
+- A call to a Roles address that has no code yet *succeeds* and does nothing. A successful receipt is never treated as proof; the state is read back at the receipt's block.

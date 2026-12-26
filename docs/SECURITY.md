@@ -4,6 +4,8 @@ Wally builds on Safe and Zodiac Roles. **That does not make Wally secure.** Safe
 
 Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally software), **Operational** (people and process).
 
+> **Phase 1 status.** Implemented: wallets, delegation that cannot spend, revocation and the controls listed in [§7](#7-phase-1-controls-and-gaps). Everything about payments, policies and approvals below is still a design.
+
 ## 1. Trust assumptions
 
 | We trust | For | If wrong |
@@ -188,3 +190,24 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 | Break-glass | Revoke with Wally switched off |
 
 **Before any real funds:** an independent review of the configuration, encoder and expiry contract; a review of the dashboard's signing flow; an incident response plan; monitored alerts; and a fresh look at the state of Roles v2.
+
+## 7. Phase 1 controls and gaps
+
+| Control | Enforced by |
+|---|---|
+| Only the owner's signature changes owners, modules or roles | **On-chain** |
+| The agent can make one harmless call until its expiry, and nothing after revocation | **On-chain** |
+| One API request cannot create two wallets or send two deployments | Off-chain, database constraints and stored transactions |
+| The API process never receives the relayer key; only the worker does | Operational: they are separate processes |
+| The dashboard rebuilds each transaction from its own bytes and refuses anything that is not an exact match. It also recomputes the wallet address and reads owner and balance through its own RPC | Off-chain, in the browser |
+| Session tokens and agent keys are stored as hashes; state changes by cookie need the dashboard's `Origin` | Off-chain |
+
+**Known gaps**
+
+- **A replaced dashboard remains the most serious risk** (T9). Its checks are code we serve. `/app` cannot be framed, but there is no full Content Security Policy yet.
+- **Gas abuse.** Anyone can sign in with new accounts and ask the relayer to deploy wallets. Per-account and per-IP limits slow this; they do not stop it. Add a global budget before hosting this publicly.
+- **Stuck transactions.** There is no fee replacement. The relayer offers three times the current price instead, and later transactions wait behind a stuck one.
+- **A failed but signed owner action can still be executed** by anyone holding the signature, until the Safe uses that nonce. It can do only what the owner reviewed. The worker looks for such access every 5 minutes and shows it.
+- **Reorganisations.** Results are read at the latest block. A reorganisation is noticed at the next 5-minute check, not at once.
+- **Agent registration does not prove possession of the key.** Someone could register an address they do not control. The access check proves possession.
+- **No recovery.** An owner who loses their key loses the wallet.

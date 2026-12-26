@@ -1,6 +1,6 @@
 # Wally: Architecture Decision Record
 
-All decisions date from Phase 0 (2026-12-24) and are **accepted for the MVP**, not permanently.
+D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 (2026-12-26). All are **accepted for the MVP**, not permanently.
 
 ## D1. Smart-account infrastructure
 
@@ -104,6 +104,39 @@ All decisions date from Phase 0 (2026-12-24) and are **accepted for the MVP**, n
 - **Trade-offs:** We manage nonces, balance and abuse. A commercial model for gas is undecided.
 - **Open questions:** Q6.
 
+## D11. A wallet can exist without an agent
+
+- **Decision:** Creating a wallet and linking an agent are separate steps. This replaces the Phase 0 rule that a wallet needs an agent and a policy at creation.
+- **Reasoning:** A human should be able to own and check a wallet before giving anything access to it. The link, not the wallet, now holds the agent, the role and the expiry.
+- **Trade-offs:** The owner signs once more often than in the combined flow.
+
+## D12. Separate statuses for deployment and delegation
+
+- **Decision:** `wallets.status` describes deployment, `delegations.status` describes access. This replaces one combined status.
+- **Reasoning:** They change independently: a deployed wallet can have no agent, a pending one, or a revoked one. Expiry is not a stored status, because only the chain's clock decides it.
+
+## D13. Phase 1 delegation cannot spend
+
+- **Decision:** The first role allows only a transfer of 0 USDC to the owner ([SMART-ACCOUNT §11](SMART-ACCOUNT.md#11-the-phase-1-role-link-only)).
+- **Options considered:** Prove access only; a small spending limit; the full policy role.
+- **Reasoning:** It exercises the real contracts, signatures, expiry and revocation with nothing at risk, before the policy engine exists.
+- **Trade-offs:** Owners sign again to move to a policy role in Phase 2.
+
+## D14. Owners may have an EIP-7702 delegation
+
+- **Decision:** Accept owner accounts whose only code is an EIP-7702 delegation. Refuse contract owners, and agents with any code.
+- **Reasoning:** Some wallet apps add a delegation, and Safe still accepts the account's own signature. Tested on a fork.
+
+## D15. Periodic state reads instead of an event watcher
+
+- **Decision:** Phase 1 reads owners, modules and access on demand and every 5 minutes. The event watcher moves to Phase 2.
+- **Reasoning:** Nothing in Phase 1 needs a complete history, and the public RPC returns logs for 200 blocks at a time. Payments will need the watcher.
+
+## D16. The API process has no signing key
+
+- **Decision:** Only the worker is given the relayer key.
+- **Reasoning:** The process that faces the internet should not hold any key, even one that only pays gas.
+
 ## Open questions register
 
 | ID | Question | Why it matters | Decide by |
@@ -121,10 +154,10 @@ All decisions date from Phase 0 (2026-12-24) and are **accepted for the MVP**, n
 
 | ID | Assumption | Validate | Owner |
 |---|---|---|---|
-| A1 | Real transactions behave as simulated | Day 1 spike on Base Sepolia | Dev 1 |
+| A1 | Real transactions behave as simulated. **Confirmed for the Phase 1 role**; open for spending | Base Sepolia | Dev 1 |
 | A2 | Common wallet apps show the Safe transaction clearly enough | Day 1, two wallet apps | Dev 3 |
-| A3 | The Solidity expiry condition behaves like the simulated bytecode | Day 1 fork test | Dev 1 |
+| A3 | The Solidity expiry condition behaves like the simulated bytecode. **Confirmed** | Unit, fuzz, fork and live tests | Dev 1 |
 | A4 | Our chosen RPC providers support the `safe` and `finalized` tags (the public endpoint does) and needed log ranges | Day 1 | Dev 2 |
 | A5 | Enough test USDC is available. Sources disagree on faucet limits, so the demo uses under 20 USDC per wallet | Before Day 1 | Dev 3 |
-| A6 | Safe and Roles addresses have the expected bytecode, not merely some code | Day 1; compare against verified source | Dev 1 |
+| A6 | Safe and Roles addresses have the expected bytecode, not merely some code. **Confirmed for Safe**; Roles is pinned by hash but not compared with source | Compare Roles against a build from source | Dev 1 |
 | A7 | Competitor features described in Phase 0 came from search summaries | Read primary docs before publishing any comparison | Dev 3 |
