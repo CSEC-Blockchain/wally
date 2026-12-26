@@ -184,7 +184,7 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21
 
 | ID | Assumption | Validate | Owner |
 |---|---|---|---|
-| A1 | Real transactions behave as simulated. **Confirmed for the Phase 1 role**; spending is confirmed on a fork, not live | Base Sepolia | Dev 1 |
+| A1 | Real transactions behave as simulated. **Confirmed** for access and for spending within a policy | Base Sepolia | Dev 1 |
 | A2 | Common wallet apps show the Safe transaction clearly enough | Day 1, two wallet apps | Dev 3 |
 | A3 | The Solidity expiry condition behaves like the simulated bytecode. **Confirmed** | Unit, fuzz, fork and live tests | Dev 1 |
 | A4 | Our chosen RPC providers support the `safe` and `finalized` tags (the public endpoint does) and needed log ranges | Day 1 | Dev 2 |

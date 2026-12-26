@@ -17,7 +17,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy and remove it, on the Base Sepolia test network. Spending policies are tested on a local copy of the network and **have not had their live run yet**. Human approvals and the SDK are not built, and nothing here has been audited.
+> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy and remove it, on the Base Sepolia test network. Human approvals and the SDK are not built, and nothing here has been audited.
 
 ## Why Wally
 
@@ -102,7 +102,7 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 |---|---|
 | Product and technical specification | Complete, open for review |
 | Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
-| Spending policies and agent payments | Built and tested on a local fork with the real contract code. Live run outstanding |
+| Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Human approvals | Not started |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
