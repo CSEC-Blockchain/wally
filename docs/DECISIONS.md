@@ -1,6 +1,6 @@
 # Wally: Architecture Decision Record
 
-D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 (2026-12-26). All are **accepted for the MVP**, not permanently.
+D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21 from Phase 2 (both 2026-12-26). All are **accepted for the MVP**, not permanently.
 
 ## D1. Smart-account infrastructure
 
@@ -137,6 +137,36 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 (2026-12-26). 
 - **Decision:** Only the worker is given the relayer key.
 - **Reasoning:** The process that faces the internet should not hold any key, even one that only pays gas.
 
+## D17. A second small contract for limit changes
+
+- **Decision:** Add `BudgetCheck`, a stateless view function that cancels a policy change if the budget moved after the owner reviewed it.
+- **Context:** In simulation, an agent that paid while the owner was signing spent 15 under a limit of 10.
+- **Options considered:** Document the gap; remove the agent, wait, then set the new limit (two signatures); a check contract.
+- **Reasoning:** Roles can only overwrite an allowance, and nothing in Safe or Roles can make a step conditional. The contract can only cancel, so a bug in it cannot widen access.
+- **Trade-offs:** One more contract to review. An agent can delay a limit change, but not a removal.
+
+## D18. A policy version is a role
+
+- **Decision:** Every edit creates a new version with a new role key, and removes the old role in the same transaction.
+- **Reasoning:** Old signatures stop working at once, versions cannot be rewritten, and one mechanism covers creating, editing and turning on again.
+- **Trade-offs:** Each edit writes all rules again, up to about 4.3M gas for the largest policy. The relayer pays.
+
+## D19. Budgets belong to the wallet
+
+- **Decision:** Budgets are kept per wallet and token, not per agent or version.
+- **Reasoning:** Otherwise replacing an agent or republishing a policy would refill them.
+
+## D20. Disabling is on-chain
+
+- **Decision:** Switching off spending removes the role with an owner signature. This replaces the Phase 0 idea of a pause that only stops relaying.
+- **Reasoning:** A pause that an agent can ignore would be mistaken for a stop. Wally still stops relaying as soon as the owner asks.
+
+## D21. Approved contract methods, without argument limits
+
+- **Decision:** Owners can approve specific methods. Methods that move or approve tokens are refused, and arguments are not restricted.
+- **Reasoning:** Covers simple uses such as claiming or checking in. Anything more needs rules written for each contract.
+- **Trade-offs:** What the contract does is outside the spending limits. The form says so.
+
 ## Open questions register
 
 | ID | Question | Why it matters | Decide by |
@@ -154,7 +184,7 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 (2026-12-26). 
 
 | ID | Assumption | Validate | Owner |
 |---|---|---|---|
-| A1 | Real transactions behave as simulated. **Confirmed for the Phase 1 role**; open for spending | Base Sepolia | Dev 1 |
+| A1 | Real transactions behave as simulated. **Confirmed for the Phase 1 role**; spending is confirmed on a fork, not live | Base Sepolia | Dev 1 |
 | A2 | Common wallet apps show the Safe transaction clearly enough | Day 1, two wallet apps | Dev 3 |
 | A3 | The Solidity expiry condition behaves like the simulated bytecode. **Confirmed** | Unit, fuzz, fork and live tests | Dev 1 |
 | A4 | Our chosen RPC providers support the `safe` and `finalized` tags (the public endpoint does) and needed log ranges | Day 1 | Dev 2 |

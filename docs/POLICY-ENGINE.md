@@ -1,174 +1,139 @@
 # Wally: Policy Engine
 
-A policy states what an agent may spend alone, what needs a human, and what is refused.
+A policy states what an agent may spend, whom it may pay, which contracts it may call, and until when. The wallet's own contracts enforce it, so it holds even if the agent never talks to Wally.
+
+> **Status.** Everything here is implemented in Phase 2 except [§9](#9-designed-but-not-built). Live-network results are in [SMART-ACCOUNT §10](SMART-ACCOUNT.md#10-what-has-been-verified). Test funds only: nothing has been audited.
 
 ## 1. Two evaluators, one policy
 
-| | Service evaluator (API) | Contract evaluator (Roles) |
+| | Service evaluator (`packages/shared/src/evaluate.ts`) | Contract evaluator (Zodiac Roles) |
 |---|---|---|
-| Purpose | Explain, route to a human, avoid wasted transactions | Prevent |
-| Outcome | `allow`, `require_approval`, `reject` | Execute or revert |
+| Purpose | Explain a decision, avoid wasted transactions | Prevent |
+| Outcome | `ALLOWED`, `REJECTED`, `POLICY_EXPIRED`, `INSUFFICIENT_PERMISSION` | Execute or revert |
 | Can be bypassed by someone holding the agent key | **Yes** | No |
 
 ## 2. What enforces each policy
 
-Use these four words consistently in the product, docs and marketing:
+Use these words consistently in the product, docs and marketing:
 
 - **Contract-enforced:** the chain reverts a violation, whoever submits it.
 - **Signature-enforced:** impossible without the owner's cryptographic signature.
 - **Service-enforced:** Wally's API refuses it, but a direct on-chain call would not be stopped.
 - **Monitored:** Wally reports it after the fact.
 
-| Policy | Enforcement | Mechanism |
-|---|---|---|
-| Per-transaction limit | **Contract** | `LessThan` on the amount |
-| Periodic (daily) limit | **Contract** | `WithinAllowance` with refill |
-| Approved recipients | **Contract** | `Or` of `EqualTo` |
-| Supported token (USDC only) | **Contract** | Only the USDC address is in scope |
-| Permitted action (`transfer` only) | **Contract** | Only that function is in scope |
-| Approved contracts | **Contract**, by exclusion | USDC is the only callable contract |
-| Permission expiry | **Contract** | Custom expiry condition |
-| Agent-specific permission | **Contract** | Role membership of one address |
-| Revocation | **Contract** | Role membership removed |
-| Payment beyond the agent's limits needs approval | **Signature** | Only an owner-signed Safe transaction can do it |
-| Policy change | **Signature** | Roles is owned by the Safe |
-| `approvalMaximum` | Service | API will not offer it for approval; the owner could still send it themselves |
-| *Which* action follows a violation (approve or reject) | Service | Routing only; the contract blocks the agent either way |
-| Pause | Service | Stops relaying; does **not** stop a direct on-chain call |
-| Request rate limits | Service | API throttling |
-| Direct on-chain payments by the agent | Monitored | Event watcher |
+| Rule | Stored in | Enforcement | Mechanism | If Wally fails or is bypassed |
+|---|---|---|---|---|
+| Limit per payment, per token | Roles condition | **Contract** | `LessThan` on the amount | Still holds |
+| Daily, weekly, monthly limits, per token | Roles allowances | **Contract** | One `WithinAllowance` for each | Still holds |
+| Approved recipients | Roles condition | **Contract** | `Or` of `EqualTo` | Still holds |
+| Approved tokens | Roles targets | **Contract** | Only those token contracts are in scope | Still holds |
+| Approved contracts and methods | Roles targets and functions | **Contract** | Only those functions are in scope | Still holds |
+| No ETH, no delegatecall, no `approve` | Roles options | **Contract** | Not permitted for any function | Still holds |
+| Expiry | Condition on every function | **Contract** | `ExpiryCondition` | Still holds |
+| Switching off, removing the agent | Role membership | **Contract** | Removed once the owner's transaction lands | Owner can do it without Wally |
+| Policy change | Roles is owned by the Safe | **Signature** | Only the owner can sign it | Nobody else can change it |
+| A limit change keeps what was spent | n/a | **Contract** | `BudgetCheck` cancels a change based on old numbers | The change reverts |
+| Stop while a removal is waiting for a signature | Database | Service | Wally stops relaying | The agent can still pay directly, within its limits |
+| Budget reservations, request limits, reasons | Database | Service | API | Convenience only |
+| Payments made without the API | Database | Monitored | Event scanner | History is incomplete; limits hold |
+| Rules changed outside Wally | Database | Monitored | Event scanner; relaying stops | History is incomplete; the chain's rules apply |
 
 ## 3. Policy schema
 
 ```ts
-type Policy = {
-  version: number;                 // assigned by Wally, starts at 1
-  token: "USDC";
-  allowedActions: ["transfer"];    // fixed in the MVP
-  allowedContracts: [];            // reserved; must be empty in the MVP
-  perTransactionLimit: string;     // decimal USDC, e.g. "5". Also the approval threshold
-  period: { limit: string; seconds: number };
-  allowedRecipients: { address: `0x${string}`; label: string }[];
-  expiresAt: string;               // ISO 8601, UTC
-  overLimitAction: "require_approval" | "reject";
-  overBudgetAction: "require_approval" | "reject";
-  unknownRecipientAction: "require_approval" | "reject";
-  approvalMaximum: string | null;  // above this, reject outright
+type PolicyRules = {
+  tokens: {                         // 1 or 2, each with its own limits
+    token: "USDC" | "EURC";
+    perPayment: string; daily: string;            // exact decimal text, such as "2.50"
+    weekly: string | null; monthly: string | null;
+  }[];
+  recipients: { address: `0x${string}`; label: string }[];               // 1 to 50, shared by the tokens
+  contracts: { address: `0x${string}`; label: string; methods: string[] }[];  // e.g. ["claim(uint256)"]
+  expiresAt: string;                // ISO 8601, UTC
 };
 ```
 
-**The approval threshold is `perTransactionLimit`.** There is no separate field, because "the most the agent can spend alone" and "the point where a human is needed" are the same number. Two fields could contradict each other.
-
-### Validation rules
-
 | Field | Rule |
 |---|---|
-| Amounts | Decimal string, over 0, at most 6 decimal places, fits `uint128` in base units |
-| `perTransactionLimit` | At most `period.limit` |
-| `period.seconds` | 3600 to 2,592,000; default 86,400 |
-| `allowedRecipients` | 1 to 50, unique. Not the zero address, the wallet itself, its Roles contract, or USDC |
-| `expiresAt` | 1 hour to 365 days ahead when signed |
-| `approvalMaximum` | Null, or greater than `perTransactionLimit` |
-| `allowedContracts` | Must be empty, else `unsupported_policy` |
+| Amounts | Decimal text, over 0, at most 6 decimal places, fits `uint128`. Never floating point |
+| Limits | Payment ≤ day ≤ week ≤ month |
+| `recipients` | Unique. Not the zero address, the wallet, its Roles contract or a token contract |
+| `contracts` | At most 10 methods in total. The address must hold code. Not the wallet, its Roles contract, Safe or Zodiac infrastructure, Permit2 or a supported token |
+| `methods` | Methods that move tokens or let others move them (`transfer`, `approve`, `permit` and similar) are refused for every contract |
+| `expiresAt` | 1 hour to 365 days ahead |
 
-The limit of 50 is a gas choice: a payment costs about 181k gas with one recipient and up to 403k with 50.
+`parsePolicy` in `packages/shared` applies these rules. The dashboard uses it before sending and the API uses it again. Contract code is checked by the API only.
 
-**Defaults:** `overLimitAction` and `overBudgetAction` are `require_approval`; `unknownRecipientAction` is `reject`, because an unfamiliar address is the most common sign of a manipulated agent.
+**Approved contracts carry their own risk.** Roles limits *which* method runs, not what it does. Tokens it moves do not count against the limits, its arguments are not restricted, and an upgradeable contract can change later. The list of refused methods stops obvious mistakes. It cannot recognise every dangerous method.
 
-### Example
+## 4. Evaluation
 
-```json
-{
-  "version": 1,
-  "token": "USDC",
-  "allowedActions": ["transfer"],
-  "allowedContracts": [],
-  "perTransactionLimit": "5",
-  "period": { "limit": "10", "seconds": 86400 },
-  "allowedRecipients": [
-    { "address": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "label": "Data provider" }
-  ],
-  "expiresAt": "2027-01-31T00:00:00Z",
-  "overLimitAction": "require_approval",
-  "overBudgetAction": "require_approval",
-  "unknownRecipientAction": "reject",
-  "approvalMaximum": "50"
-}
-```
+Every check runs, so an answer lists every reason.
 
-| Request | Service decision | If sent directly on-chain |
+| Order | Check | Reason codes |
 |---|---|---|
-| 3 to the data provider | `allow` | Succeeds |
-| 8 to the data provider | `require_approval` (`per_transaction_limit_exceeded`) | Reverts |
-| 3 to an unknown address | `reject` (`recipient_not_allowed`) | Reverts |
-| 60 to the data provider | `reject` (`approval_maximum_exceeded`) | Reverts |
-| 3 after 9 already spent today | `require_approval` (`period_limit_exceeded`) | Reverts |
+| 1 | Agent and wallet are usable | `agent_disabled`, `wallet_not_ready` |
+| 2 | The agent has a policy, and the chain accepts its role now | `no_policy`, `no_access`, `access_ending`, `rules_changed` |
+| 3 | Policy has not ended (with a 60 s margin) | `policy_expired` |
+| 4 | Type is `transfer` or `call` | `unsupported_transaction` |
+| 5 | Token, or contract and method | `token_not_approved`, `contract_not_approved`, `method_not_approved` |
+| 6 | Recipient | `recipient_not_approved` |
+| 7 | Amount and limits, after reservations | `invalid_amount`, `over_payment_limit`, `over_daily_limit`, `over_weekly_limit`, `over_monthly_limit` |
+| 8 | Balance, after reservations | `insufficient_balance` |
 
-## 4. Evaluation sequence
-
-Runs in one database transaction holding a row lock on the wallet.
-
-| Step | Check | If it fails | Reason code |
-|---|---|---|---|
-| 1 | Agent is `active` and wallet is `active` | reject | `agent_disabled`, `wallet_not_active` |
-| 2 | Policy has not expired (with a 60 s margin) | reject | `policy_expired` |
-| 3 | Token is USDC | reject | `token_not_allowed` |
-| 4 | Recipient is approved | `unknownRecipientAction` | `recipient_not_allowed` |
-| 5 | Amount is at most `approvalMaximum` | reject | `approval_maximum_exceeded` |
-| 6 | Amount is at most `perTransactionLimit` | `overLimitAction` | `per_transaction_limit_exceeded` |
-| 7 | Amount is at most available budget (§5) | `overBudgetAction` | `period_limit_exceeded` |
-| 8 | Wallet's USDC balance covers the amount plus reservations | reject | `insufficient_balance` |
-
-- Steps 1 to 3 stop immediately. Steps 4 to 8 **all run**, so the response lists every reason.
-- Combined outcome: any `reject` wins, then any `require_approval`, otherwise `allow`.
-- The decision, reasons, policy version and budget snapshot are stored with the transaction and never edited.
-- Malformed input never reaches the evaluator; it is a 400 error.
+Any code from rows 1 and 2 gives `INSUFFICIENT_PERMISSION`; otherwise an ended policy gives `POLICY_EXPIRED`; otherwise any reason gives `REJECTED`. If the chain cannot be read, the API answers 503 and records nothing.
 
 ## 5. Spending-limit accounting
 
-**On-chain (authoritative).** Roles stores `balance`, `refill`, `maxRefill`, `period` and `timestamp`. We set `refill = maxRefill = period.limit`. A payment reduces `balance`; when a full period has passed since `timestamp`, the balance returns to the limit.
+**On-chain (authoritative).** Roles stores a balance and a window start for each token and period. A payment lowers every balance; when the period has passed, the balance returns to the limit.
 
-**Off-chain (predictive).** Payments already allowed but not yet on-chain must be counted, or two quick requests could both be allowed:
-
-```
-available = onChainBalance(now) − Σ reserved amounts
-reserved  = agent-path transactions in awaiting_signature, queued or submitted
-```
-
-The reservation is released on `failed` or `expired`. On `confirmed` it is replaced by the on-chain change.
+**Off-chain (predictive).** `available = on-chain balance − reserved`, where reserved is the sum of payments in `awaiting_signature` (for 5 minutes), `queued` and `submitted`. Decisions for one wallet run one at a time under a row lock. Reservations are read before the chain, so a payment finishing in between is counted twice for a moment, never missed.
 
 | Case | Behaviour |
 |---|---|
-| **Window boundary** | Windows are fixed, not rolling. An agent can spend the full limit just before a refill and again just after: up to **2×** in a short time. Show this in the UI |
-| Window start | Set when the policy activates, not at midnight |
-| Unused budget | Does not accumulate beyond the limit |
-| Human-approved payments | Do **not** consume the agent's budget. Shown separately |
-| Reverted payments | Do not consume budget |
+| **Window boundary** | Windows are fixed, not rolling. An agent can spend the full limit just before a refill and again just after: up to **2×** in a short time. The form says so |
+| "Monthly" | 30 days |
+| Window start | When the limit is first set, not midnight. A limit added later starts counting then |
+| Failed payments | Do not consume budget |
 | Refunds from a recipient | Do not restore budget |
-| Two simultaneous requests | The row lock serialises evaluation; the contract is the final arbiter |
-| Policy edited mid-period | Spending carries over ([SMART-ACCOUNT §8](SMART-ACCOUNT.md#8-policy-changes-and-revocation)) |
+| New policy version, new agent, switching off and on | What was spent carries over. Budgets belong to the wallet |
+| Lowering a limit below what was spent, then raising it | Only the part up to the lower limit is remembered. This takes two owner signatures |
+
+**Changing a limit.** Roles can only overwrite a balance, so the new one is calculated before the owner signs. If the agent pays in between, that number is out of date, and applying it would hand the money out twice. The batch therefore calls [`BudgetCheck`](SMART-ACCOUNT.md#budget-check) first, which reverts the whole change. Wally then asks the owner to sign again with new numbers. An agent can delay a limit change this way by paying repeatedly, within its current limits. It cannot delay removal, which never uses the check.
 
 ## 6. Policy lifecycle
 
-`draft` → `awaiting_owner_signature` → `active` → `superseded`. A policy also counts as expired when `expiresAt` passes, computed rather than stored.
+`awaiting_signature` → `submitted` → `active` → `superseded`, `disabled` or `revoked`. A version can also end as `cancelled` or `failed`. Expiry is not a stored status: the chain's clock decides.
 
-Only one version is `active` per wallet. A version becomes active **only after the worker reads matching state from the chain**. Until then the previous version applies. Active policies are immutable: any edit creates a new version and needs a new owner signature.
+- Every edit is a **new version**. Stored rules are never changed: the application's database role has no permission to update them.
+- One owner signature installs a version and removes the previous role, which also ends payments signed under it.
+- A version becomes `active` only after the worker finds every rule in the transaction's events and reads the limits back.
+- **Disable** removes the role on-chain and keeps the agent linked. **Remove** also unlinks it. Both need one signature.
 
 ## 7. Edge cases and failure behaviour
 
-The rule is to **fail closed**: if the evaluator is unsure, it does not allow.
-
 | Situation | Behaviour |
 |---|---|
-| RPC unavailable, so budget cannot be read | 503 `chain_unavailable`. Never fall back to a cached value |
-| Database policy differs from chain | Set wallet to `paused`, raise an alert, require review |
-| Policy expires between decision and execution | Contract reverts; transaction becomes `failed` with `policy_expired` |
-| Policy changes between decision and execution | Old role key is dead; transaction becomes `failed` with `policy_superseded` |
-| Agent pays directly within policy | Recorded as `external`; budget re-read from chain |
-| Amount `0` | 400 error. On-chain, a zero transfer to an approved recipient would succeed harmlessly |
-| Recipient written in different letter case | Normalised to a checksummed address before comparison |
-| Contract would allow but service rejects | Possible when paused. This is expected and is why pause is labelled service-enforced |
+| RPC unavailable | 503 `chain_unavailable`. Never a cached value |
+| Limits on-chain differ from the stored policy, or rules changed outside Wally | `rules_changed`: relaying stops until the owner publishes a new version |
+| Policy ends or budget runs out between decision and execution | The contract reverts; the payment is `failed` with that reason |
+| Agent pays without the API | Same limits. Recorded with `source: "direct"` once the scanner sees it |
+| Zero-value transfer to an approved recipient | The API refuses it. On-chain it succeeds and moves nothing |
+| Address in different letter case | Same address |
 
 ## 8. Testing
 
-The two evaluators must not drift apart. A shared table of cases (every row of §3's example, every boundary: limit, limit + 1 base unit, expiry − 1 s, expiry) runs against both the TypeScript evaluator and a fork of Base Sepolia. **Any case the service allows but the contract reverts, or the contract allows outside the policy, fails the build.**
+| Kind | Where |
+|---|---|
+| Unit | `contracts/test`, `packages/shared/test/policy.test.ts` |
+| Fork, contracts called directly without the API | `packages/shared/test/policy.fork.test.ts` |
+| **Agreement** | The same file runs one table of cases through the evaluator and the contracts and fails if they differ |
+| API with real Postgres and contracts | `apps/api/test/policy.integration.test.ts` |
+| Browser | `apps/web/e2e/dashboard.mts` |
+| Live Base Sepolia | `pnpm --filter @wally/api verify-live-policy` |
+
+## 9. Designed but not built
+
+- **Human approval** of payments beyond the limits. There is no `require_approval` outcome yet: such a payment is refused.
+- Limits on the arguments of approved contract methods.
+- Limits per recipient or per category.

@@ -2,12 +2,17 @@
 
 PostgreSQL. The database stores intent, decisions and history. It is never the authority on balances or permissions ([ARCHITECTURE §2](ARCHITECTURE.md#2-component-responsibilities)).
 
-> **Phase 1** implements the tables in `apps/api/migrations`, which take precedence. Differences from the design below:
+> **Phases 1 and 2** implement the tables in `apps/api/migrations`, which take precedence. Differences from the design below:
 >
 > - A wallet no longer needs an agent. `delegations` links one agent to one wallet with a role number, an expiry and its own status. Partial unique indexes allow one active and one pending link per wallet and per agent.
 > - `wallets.status` covers deployment only. Wallets also store the idempotency key and the last on-chain problem found.
 > - `delegation_checks` records each proof of access. `chain_submissions.subject_id` points to a wallet, owner action or check. Its raw transaction is saved before broadcasting.
-> - `policies`, `transactions`, `approval_requests`, webhooks and `chain_cursors` do not exist yet.
+> - A policy version is one row in `policies` (its rules, as JSON) and one in `delegations` with `kind = 'policy'` (its agent, status and on-chain role). `policies` rows cannot be updated by the application. There is no `policy_recipients` table and no `active_policy_id`.
+> - `transactions` stores the request as sent, the decision, the reserved token and amount, the payload hash and the signature. `source` is `api` or `direct`. `UNIQUE(agent_id, idempotency_key)`, `UNIQUE(payload_hash)` and `UNIQUE(tx_hash, log_index)` prevent duplicates.
+> - `delegations.rules_changed_at` is set when the chain shows a change that did not come from Wally.
+> - `chain_cursors` holds one row per chain. The scanner re-reads the last 20 blocks on every pass. Raw events are not stored.
+> - The wallet lock is held while the chain is read, unlike §4 below. It is slower, but two decisions can never use the same numbers.
+> - `approval_requests` and webhooks do not exist yet.
 > - The application connects as a member of `wally_app`, which cannot update or delete audit events, or delete any wallet record.
 
 ## 1. Entity relationships

@@ -26,9 +26,9 @@ flowchart TB
     end
     subgraph Chain["Base Sepolia"]
         ROLES[Roles Modifier v2.1.1<br/>agent limits]
-        SAFE[Safe v1.4.1<br/>holds the USDC]
-        EXP[Expiry condition<br/>Wally's only custom contract]
-        USDC[USDC]
+        SAFE[Safe v1.4.1<br/>holds the tokens]
+        EXP[Expiry condition and budget check<br/>Wally's own contracts]
+        USDC[USDC, EURC]
         ROLES -- checks expiry --> EXP
         ROLES -- execTransactionFromModule --> SAFE
         SAFE -- transfer --> USDC
@@ -39,6 +39,8 @@ flowchart TB
     WRK -- "owner-signed transaction" --> SAFE
     WRK -- "reads receipts and events" --> Chain
 ```
+
+> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is still a design.
 
 The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services.
 
@@ -70,7 +72,7 @@ Every agent payment is checked twice, for different reasons.
 
 ### 4.1 Wallet creation
 
-> **Phase 1** splits this flow. The owner creates a wallet (address only), deploys it, and links an agent later with one signature. There is no policy yet: the role is [link only](SMART-ACCOUNT.md#11-the-phase-1-role-link-only). The event watcher is also not built: the worker re-reads each wallet's owner, modules and agent access every 5 minutes, and the API reads them on demand.
+> **Phase 1** splits this flow. The owner creates a wallet (address only), deploys it, and links an agent later with one signature. **Phase 2** replaces the link with a spending policy, still one signature. The worker re-reads each wallet's owner, modules and agent access every 5 minutes, and a scanner reads Safe and Roles events for payments and rule changes made without Wally.
 
 ```mermaid
 sequenceDiagram
@@ -231,7 +233,7 @@ apps/web          Next.js dashboard
 apps/api          HTTP API and worker entry points
 packages/shared   Addresses, ABIs, encoding, decoding and chain reads, used by the API and dashboard
 packages/sdk      Public TypeScript SDK (not started)
-contracts         Foundry project: expiry condition and fork tests
+contracts         Foundry project: expiry condition and budget check
 ```
 
 `packages/shared` is the contract between the three developers. The SDK, API and dashboard must use the *same* payload encoder.
