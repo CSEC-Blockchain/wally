@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { BrandIcon } from "./brand-icon";
 import { Icon, type IconName } from "./icons";
 import { LogoMark } from "./logo";
 import styles from "./product-preview.module.css";
@@ -36,7 +37,7 @@ function Row({ name, detail, amount, status }: (typeof activity)[number]) {
         <small>{detail}</small>
       </span>
       <span className={styles.rowEnd}>
-        <span className={`num ${status === "rejected" ? styles.struck : ""}`}>{amount}</span>
+        <span className={`num ${styles.amount} ${status === "rejected" ? styles.struck : ""}`}><BrandIcon name="usdc" size={15} />{amount}</span>
         <small className={styles[`${status}Text`]}>{label}</small>
       </span>
     </li>
@@ -59,7 +60,7 @@ export function ProductPreview() {
         </div>
         <small>Wallet balance</small>
         <p className={`${styles.balance} num`} key={String(paid)}>
-          {paid ? "328.60" : "412.60"} <span>USDC</span>
+          <BrandIcon name="usdc" size={30} />{paid ? "328.60" : "412.60"} <span>USDC</span>
         </p>
         <div className={styles.meterLabel}><small>Spent today</small><small className="num">34.50 of 100</small></div>
         <div className={styles.meter}><span /></div>

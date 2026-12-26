@@ -1,5 +1,6 @@
 import { links } from "@/lib/links";
 import styles from "./features.module.css";
+import { BrandIcon } from "./brand-icon";
 import { Icon } from "./icons";
 
 function WalletsArt() {
@@ -14,7 +15,7 @@ function WalletsArt() {
         <li key={w.name}>
           <i className={w.tone}>{w.name[0]}</i>
           <span>{w.name}</span>
-          <b className="num">{w.balance}</b>
+          <BrandIcon name="usdc" size={17} /><b className="num">{w.balance}</b>
         </li>
       ))}
     </ul>
@@ -35,7 +36,7 @@ function ApprovalArt() {
   return (
     <div className={styles.sign}>
       <small>Market dataset</small>
-      <p className="num">84.00 <span>USDC</span></p>
+      <p className="num"><BrandIcon name="usdc" size={28} />84.00 <span>USDC</span></p>
       <div className={styles.signature}>
         <svg viewBox="0 0 200 48" aria-hidden="true">
           <path d="M8 34c14-22 24-30 27-24 4 8-16 26-10 28 8 2 18-26 25-24 6 2-8 22-1 23 8 1 14-19 21-18 5 1-5 16 2 17 10 1 14-14 24-15 8-1 4 12 14 12 16 0 28-10 78-12" />

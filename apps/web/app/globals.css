@@ -49,7 +49,7 @@ button { font: inherit; color: inherit; }
 img, svg { display: block; }
 
 :focus-visible { outline: 2px solid var(--green-mid); outline-offset: 3px; border-radius: 6px; }
-section[id] { scroll-margin-top: 72px; }
+section[id] { scroll-margin-top: 78px; }
 
 .wrap { width: min(1160px, 100% - 48px); margin-inline: auto; }
 .lead { color: var(--ink-2); font-size: 18px; max-width: 46ch; }
