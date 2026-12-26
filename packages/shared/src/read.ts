@@ -1,8 +1,9 @@
-import { type Address, type PublicClient, getAddress, isAddressEqual, keccak256, pad, parseEventLogs, toFunctionSelector, type Log } from "viem";
+import { type Address, type Hex, type PublicClient, getAddress, isAddressEqual, keccak256, pad, parseEventLogs, toFunctionSelector, type Log } from "viem";
 import { erc20Abi, rolesAbi, safeAbi } from "./abi";
 import { predictRoles } from "./account";
-import { type Contracts, getNetwork } from "./chain";
-import { type LinkParams, encodeConditions, encodeRoleCall, linkConditions, linkRoleKey } from "./delegation";
+import { type Contracts, type TokenSymbol, getNetwork } from "./chain";
+import { type LinkParams, type RoleKind, type RoleRef, encodeConditions, encodeRoleCall, linkConditions, linkRoleKey, roleKey } from "./delegation";
+import { type Allowances, type CompiledPolicy, WINDOWS, budgetKey, budgetKeys, encodePolicyCall, encodeTransfer, policyFunctions, windowNames } from "./policy";
 import { type RevertReason, decodeRevert, revertData } from "./decode";
 
 /** Pins reads to the block a receipt came from. A node that does not have it yet errors instead of answering from the past. */
@@ -72,12 +73,25 @@ export type DelegationProbe = { authorized: true } | { authorized: false; reason
  * Roles v2 has no function that lists members, so the contract's own decision is the only direct answer.
  * RPC failures throw: "could not check" must never look like an answer.
  */
-export async function probeDelegation(client: PublicClient, p: { chainId: number; safe: Address; owner: Address; agent: Address; roleNumber: number }, at: At = {}): Promise<DelegationProbe> {
+export type ProbeTarget = {
+  chainId: number; safe: Address; owner: Address; agent: Address; roleNumber: number;
+  /** For a policy role: any payment it approves. The probe sends 0 of that token there. */
+  kind?: RoleKind; approved?: { token: TokenSymbol; to: Address };
+};
+/** A call the role permits that moves nothing. */
+export function harmlessCall(p: ProbeTarget): Hex {
+  if (p.kind !== "policy") return encodeRoleCall(p.chainId, p.owner, p.roleNumber);
+  // Without a known approved payment, an unapproved one still shows whether the agent holds the role.
+  const { token, to } = p.approved ?? { token: "USDC" as const, to: p.owner };
+  return encodePolicyCall(p.roleNumber, encodeTransfer(p.chainId, token, to, 0n));
+}
+
+export async function probeDelegation(client: PublicClient, p: ProbeTarget, at: At = {}): Promise<DelegationProbe> {
   const roles = predictRoles(p.chainId, p.safe);
   // A call to an address without code succeeds and does nothing, so check first.
   if (!(await client.getCode({ address: roles, ...at }))) return { authorized: false, reason: "roles_not_deployed" };
   try {
-    const { data } = await client.call({ account: p.agent, to: roles, data: encodeRoleCall(p.chainId, p.owner, p.roleNumber), ...at });
+    const { data } = await client.call({ account: p.agent, to: roles, data: harmlessCall(p), ...at });
     if (data !== pad("0x1")) throw new Error("Unexpected answer from the Roles contract");
     return { authorized: true };
   } catch (error) {
@@ -106,6 +120,58 @@ export function linkMatchesLogs(logs: Log[], p: Pick<LinkParams, "chainId" | "sa
     && a.args.roleKeys.length === 1 && a.args.roleKeys[0] === key && isAddressEqual(a.args.module, p.agent);
 }
 
+const PERMISSION_EVENTS = ["AssignRoles", "ScopeTarget", "ScopeFunction", "SetAllowance", "AllowTarget", "RevokeTarget", "AllowFunction", "RevokeFunction"] as const;
+
+/** Every event in which the wallet's permission contract had its rules changed. */
+export const permissionEvents = (chainId: number, safe: Address, logs: Log[]) =>
+  parseEventLogs({ abi: rolesAbi, eventName: [...PERMISSION_EVENTS], logs: logs.filter((l) => isAddressEqual(l.address, predictRoles(chainId, safe))) });
+
+/** Checks from its events that a transaction installed exactly this policy, removed exactly these roles, and changed nothing else. */
+export function policyMatchesLogs(logs: Log[], p: { chainId: number; safe: Address; agent: Address; version: number; policy: CompiledPolicy; removes: RoleRef[] }): boolean {
+  const key = roleKey("policy", p.version);
+  const functions = policyFunctions(p.chainId, p.policy);
+  const budgets = budgetKeys(p.policy);
+  const text = (...parts: unknown[]) => parts.join("|").toLowerCase();
+  const assignment = (r: RoleRef, member: boolean) => text("assign", r.agent, roleKey(r.kind, r.roleNumber), member);
+  const expected = [
+    ...p.removes.map((r) => assignment(r, false)), assignment({ kind: "policy", agent: p.agent, roleNumber: p.version }, true),
+    ...[...new Set(functions.map((f) => f.target))].map((t) => text("target", key, t)),
+    ...functions.map((f) => text("function", key, f.target, f.selector, encodeConditions(f.conditions), 0)),
+  ];
+  const actual: string[] = [];
+  for (const e of permissionEvents(p.chainId, p.safe, logs)) {
+    switch (e.eventName) {
+      case "AssignRoles": e.args.roleKeys.forEach((k, i) => actual.push(text("assign", e.args.module, k, e.args.memberOf[i]))); break;
+      case "ScopeTarget": actual.push(text("target", e.args.roleKey, e.args.targetAddress)); break;
+      case "ScopeFunction": actual.push(text("function", e.args.roleKey, e.args.targetAddress, e.args.selector, encodeConditions(e.args.conditions), e.args.options)); break;
+      case "SetAllowance": {
+        const b = budgets.find((x) => x.key === e.args.allowanceKey);
+        if (!b || e.args.maxRefill !== b.limit || e.args.refill !== b.limit || e.args.balance > b.limit || e.args.period !== BigInt(WINDOWS[b.window])) return false;
+        break;
+      }
+      default: return false;
+    }
+  }
+  return expected.sort().join("\n") === actual.sort().join("\n");
+}
+
+/** The stored allowances for every budget a wallet can have, whether or not a policy uses it now. */
+export async function readAllowances(client: PublicClient, chainId: number, safe: Address, at: At = {}): Promise<Allowances> {
+  const roles = predictRoles(chainId, safe);
+  if (!(await client.getCode({ address: roles, ...at }))) return {};
+  const keys = (Object.keys(getNetwork(chainId).tokens) as TokenSymbol[]).flatMap((t) => windowNames.map((w) => budgetKey(t, w)));
+  const rows = await Promise.all(keys.map((key) => client.readContract({ address: roles, abi: rolesAbi, functionName: "allowances", args: [key], ...at })));
+  return Object.fromEntries(rows.map(([refill, maxRefill, period, balance, timestamp], i) => [keys[i], { refill, maxRefill, period: Number(period), balance, timestamp: Number(timestamp) }]));
+}
+
+/** Whether every limit in the policy is the one the chain now enforces. */
+export const limitsMatch = (policy: CompiledPolicy, allowances: Allowances) => budgetKeys(policy).every((b) => {
+  const a = allowances[b.key];
+  return a !== undefined && a.maxRefill === b.limit && a.refill === b.limit && a.period === WINDOWS[b.window];
+});
+
+export const readTokenBalance = (client: PublicClient, chainId: number, token: TokenSymbol, account: Address, at: At = {}): Promise<bigint> =>
+  client.readContract({ address: getNetwork(chainId).tokens[token].address, abi: erc20Abi, functionName: "balanceOf", args: [account], ...at });
 export const readUsdcBalance = (client: PublicClient, chainId: number, account: Address, at: At = {}): Promise<bigint> =>
-  client.readContract({ address: getNetwork(chainId).contracts.usdc.address, abi: erc20Abi, functionName: "balanceOf", args: [account], ...at });
+  readTokenBalance(client, chainId, "USDC", account, at);
 

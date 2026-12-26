@@ -3,7 +3,7 @@ import { getSafeL2SingletonDeployment, getProxyFactoryDeployment, getMultiSendCa
 import { type Address, concat, encodeFunctionData, zeroHash } from "viem";
 import { describe, expect, test } from "vitest";
 import { UnsafeTransactionError, buildSafeTx, decodeRevert, describeSafeTx, encodeLinkAgent, encodeMultiSend, encodeRevokeAgent, getNetwork, normalizeSignature, predictRoles, safeAbi, type SafeTx } from "../src";
-import { EXPIRY_CONDITION_CREATION_CODE } from "../src/bytecode";
+import { BUDGET_CHECK_CREATION_CODE, EXPIRY_CONDITION_CREATION_CODE } from "../src/bytecode";
 import { account } from "./fork";
 
 const chainId = 84532;
@@ -23,9 +23,9 @@ describe("pinned addresses", () => {
       expect(ours.codeHash).toBe(theirs!.deployments.canonical!.codeHash);
     }
   });
-  test("expiry bytecode is the compiled contract", () => {
-    const artifact = JSON.parse(readFileSync(new URL("../../../contracts/out/ExpiryCondition.sol/ExpiryCondition.json", import.meta.url), "utf8"));
-    expect(EXPIRY_CONDITION_CREATION_CODE).toBe(artifact.bytecode.object);
+  test.each([["ExpiryCondition", EXPIRY_CONDITION_CREATION_CODE], ["BudgetCheck", BUDGET_CHECK_CREATION_CODE]])("%s bytecode is the compiled contract", (name, code) => {
+    const artifact = JSON.parse(readFileSync(new URL(`../../../contracts/out/${name}.sol/${name}.json`, import.meta.url), "utf8"));
+    expect(code).toBe(artifact.bytecode.object);
   });
   test("other networks are refused", () => expect(() => getNetwork(1)).toThrow("Unsupported chain"));
 });
@@ -35,8 +35,8 @@ describe("describing a transaction before signing", () => {
     const first = describeSafeTx(encodeLinkAgent(base, 0n), wallet);
     expect(first).toMatchObject({ kind: "link", agent, roleNumber: 1, expiresAt: base.expiresAt, replaces: null, installsRoles: true });
     expect(first.steps.join("\n")).toContain(agent);
-    const later = encodeLinkAgent({ ...base, roleNumber: 2, rolesDeployed: true, moduleEnabled: true, replaces: { agent: stranger, roleNumber: 1 } }, 5n);
-    expect(describeSafeTx(later, wallet)).toMatchObject({ kind: "link", roleNumber: 2, installsRoles: false, replaces: { agent: stranger, roleNumber: 1 } });
+    const later = encodeLinkAgent({ ...base, roleNumber: 2, rolesDeployed: true, moduleEnabled: true, replaces: { kind: "link", agent: stranger, roleNumber: 1 } }, 5n);
+    expect(describeSafeTx(later, wallet)).toMatchObject({ kind: "link", roleNumber: 2, installsRoles: false, replaces: { kind: "link", agent: stranger, roleNumber: 1 } });
     expect(describeSafeTx(encodeRevokeAgent({ ...base }, 1n), wallet)).toMatchObject({ kind: "revoke", agent, roleNumber: 1 });
   });
 

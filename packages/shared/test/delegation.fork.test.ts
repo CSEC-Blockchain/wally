@@ -145,7 +145,7 @@ describe("a wallet and its agent, on the real contracts", () => {
 
   test("replacing the agent cuts off the old one", async () => {
     const p = { ...wallet, agent: agent2.address, roleNumber: 2, expiresAt };
-    const receipt = await asOwner(encodeLinkAgent({ ...p, replaces: { agent: agent.address, roleNumber: 1 }, rolesDeployed: true, moduleEnabled: true }, await nonce()));
+    const receipt = await asOwner(encodeLinkAgent({ ...p, replaces: { kind: "link", agent: agent.address, roleNumber: 1 }, rolesDeployed: true, moduleEnabled: true }, await nonce()));
     expect(linkMatchesLogs(receipt.logs, p)).toBe(true);
     expect(await probe(agent.address, 1)).toEqual({ authorized: false, reason: "no_membership" });
     expect(await probe(agent.address, 2)).toEqual({ authorized: false, reason: "no_membership" });

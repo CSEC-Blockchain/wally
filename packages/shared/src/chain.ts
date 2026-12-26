@@ -1,22 +1,30 @@
 import { type Address, type Hex, concat, getContractAddress, zeroHash } from "viem";
 import { baseSepolia } from "viem/chains";
-import { EXPIRY_CONDITION_CREATION_CODE } from "./bytecode";
+import { BUDGET_CHECK_CREATION_CODE, EXPIRY_CONDITION_CREATION_CODE } from "./bytecode";
 
 /** Arachnid's deterministic deployer. Its calldata is a 32-byte salt followed by creation code. */
 export const CREATE2_DEPLOYER: Address = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
 
-export const expiryConditionAddress = getContractAddress({
-  opcode: "CREATE2", from: CREATE2_DEPLOYER, salt: zeroHash, bytecode: EXPIRY_CONDITION_CREATION_CODE,
+const deployment = (code: Hex) => ({
+  address: getContractAddress({ opcode: "CREATE2", from: CREATE2_DEPLOYER, salt: zeroHash, bytecode: code }),
+  call: { to: CREATE2_DEPLOYER, data: concat([zeroHash, code]) },
 });
-export const expiryConditionDeployment = {
-  to: CREATE2_DEPLOYER, data: concat([zeroHash, EXPIRY_CONDITION_CREATION_CODE]),
+
+/** Wally's own contracts. Neither has an owner, storage or access to funds. */
+export const ownContracts = {
+  expiryCondition: deployment(EXPIRY_CONDITION_CREATION_CODE),
+  budgetCheck: deployment(BUDGET_CHECK_CREATION_CODE),
 } as const;
 
 type Pinned = { address: Address; codeHash: Hex };
 export type Contracts = Record<
-  "safeSingleton" | "safeProxyFactory" | "multiSendCallOnly" | "fallbackHandler" | "rolesMastercopy" | "moduleProxyFactory" | "usdc" | "expiryCondition",
+  "safeSingleton" | "safeProxyFactory" | "multiSendCallOnly" | "fallbackHandler" | "rolesMastercopy" | "moduleProxyFactory" | "usdc" | "eurc" | "expiryCondition" | "budgetCheck",
   Pinned
 >;
+
+/** Only tokens whose behaviour and decimals we have checked. A policy cannot name any other. */
+export type TokenSymbol = "USDC" | "EURC";
+type Token = { address: Address; decimals: number };
 
 /**
  * Every address Wally relies on, with the hash of the code expected there.
@@ -36,10 +44,16 @@ export const networks = {
       rolesMastercopy: { address: "0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5", codeHash: "0x471d8b3b419f1eb955230c0326c8812176df49bf3c7b414a563fda5a3c6c10b6" },
       moduleProxyFactory: { address: "0x000000000000aDdB49795b0f9bA5BC298cDda236", codeHash: "0x01623cbcf010a1c326230f1b2d5f48a66b440232ee49096102bc84967dc5f21e" },
       usdc: { address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", codeHash: "0xedc5281a85c0efecd49999a1ef668390c59b88702f2d4a07029d7f5d63059d6c" },
-      expiryCondition: { address: expiryConditionAddress, codeHash: "0x628df6e2ab777a8a9a158744caee915f8f2e8c6f7dde041ad4d986dfecd7535f" },
+      eurc: { address: "0x808456652fdb597867f38412077A9182bf77359F", codeHash: "0xdc7d03167b2b33566fa1cf50046e5bf4828f6d401678ed832d2cd7973ea17380" },
+      expiryCondition: { address: ownContracts.expiryCondition.address, codeHash: "0x628df6e2ab777a8a9a158744caee915f8f2e8c6f7dde041ad4d986dfecd7535f" },
+      budgetCheck: { address: ownContracts.budgetCheck.address, codeHash: "0x5b0655354c774c30f0266f113a945ff1178869efe1c9552a6a25e26b6692cf6d" },
+    },
+    tokens: {
+      USDC: { address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6 },
+      EURC: { address: "0x808456652fdb597867f38412077A9182bf77359F", decimals: 6 },
     },
   },
-} as const satisfies Record<number, { chain: typeof baseSepolia; name: string; explorer: string; contracts: Contracts }>;
+} as const satisfies Record<number, { chain: typeof baseSepolia; name: string; explorer: string; contracts: Contracts; tokens: Record<TokenSymbol, Token> }>;
 
 export type ChainId = keyof typeof networks;
 export const DEFAULT_CHAIN_ID: ChainId = 84532;
