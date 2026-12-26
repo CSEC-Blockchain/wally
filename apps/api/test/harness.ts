@@ -60,7 +60,10 @@ async function faultyRpc(target: string) {
 
 /** `live` runs the same code against the real network, with a funded relayer and no fault injection. */
 export async function startHarness(live?: { url: string; relayer: Account }) {
-  const [database, fork] = await Promise.all([freshDatabase(), live ? (live as unknown as Awaited<ReturnType<typeof startFork>>) : startFork()]);
+  const [madeDatabase, madeFork] = await Promise.allSettled([freshDatabase(), live ? (live as unknown as Awaited<ReturnType<typeof startFork>>) : startFork()]);
+  if (madeDatabase.status === "rejected") { if (!live && madeFork.status === "fulfilled") madeFork.value.stop(); throw madeDatabase.reason; } // or the fork outlives the tests
+  if (madeFork.status === "rejected") { await madeDatabase.value.drop(); throw madeFork.reason; }
+  const database = madeDatabase.value, fork = madeFork.value;
   const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[] }, url: live.url, stop() {} } : await faultyRpc(fork.url);
   const config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
   const chain = createChain(config);
