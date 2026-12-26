@@ -1,0 +1,12 @@
+[profile.default]
+src = "src"
+test = "test"
+libs = ["node_modules"]
+remappings = ["forge-std/=node_modules/forge-std/src/"]
+solc = "bin/solc"            # the npm compiler, pinned in package.json
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"       # keeps the CREATE2 address independent of file paths
+cbor_metadata = false
+fuzz = { runs = 2000 }
