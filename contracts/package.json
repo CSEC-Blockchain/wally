@@ -1,0 +1,14 @@
+{
+  "name": "@wally/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "forge build",
+    "test": "forge test"
+  },
+  "devDependencies": {
+    "@foundry-rs/forge": "1.7.1",
+    "forge-std": "https://codeload.github.com/foundry-rs/forge-std/tar.gz/429be6ed31a005436cf769b5919680a53d3cefac",
+    "solc": "0.8.28"
+  }
+}

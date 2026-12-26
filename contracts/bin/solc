@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// Lets Foundry use the pinned npm build of the Solidity compiler, so nothing else is downloaded.
+const solc = require("../node_modules/solc");
+
+if (process.argv.includes("--version")) {
+  console.log(`solc, the solidity compiler commandline interface\nVersion: ${solc.version()}`);
+} else {
+  // Foundry sends every source inline as standard JSON, so no import callback is needed.
+  const input = require("node:fs").readFileSync(0, "utf8");
+  process.stdout.write(solc.compile(input));
+}
