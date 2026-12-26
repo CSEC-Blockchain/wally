@@ -7,21 +7,27 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint . --max-warnings 0",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:browser": "WALLY_API_URL=http://127.0.0.1:4010 NEXT_PUBLIC_RPC_URL=http://127.0.0.1:8545 next build && tsx e2e/dashboard.mts"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.2",
+    "@wally/shared": "workspace:*",
     "geist": "1.10.0",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "viem": "2.58.15"
   },
   "devDependencies": {
+    "@hono/node-server": "2.2.0",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.3",
+    "playwright": "1.63.0",
+    "tsx": "4.23.16",
     "typescript": "~6.0.3"
   }
 }

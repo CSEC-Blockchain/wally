@@ -1,0 +1,64 @@
+"use client";
+
+import { useCallback, useId, useRef, useState } from "react";
+import button from "@/components/button-link.module.css";
+import { Icon } from "@/components/icons";
+import type { Wallet } from "@/lib/api";
+import { explain, network } from "@/lib/browser-wallet";
+import styles from "./dashboard.module.css";
+
+export const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function Button({ quiet, danger, className = "", ...props }: React.ComponentProps<"button"> & { quiet?: boolean; danger?: boolean }) {
+  return <button type="button" {...props} className={`${button.button} ${quiet ? button.quiet : button.primary} ${button.sm} ${styles.button} ${danger ? styles.danger : ""} ${quiet ? styles.quiet : ""} ${className}`} />;
+}
+
+export function Field({ label, hint, ...props }: React.ComponentProps<"input"> & { label: string; hint?: string }) {
+  const id = useId();
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id}>{label}</label>
+      <input id={id} {...props} aria-describedby={hint ? `${id}-hint` : undefined} />
+      {hint && <p id={`${id}-hint`}>{hint}</p>}
+    </div>
+  );
+}
+
+export const Message = ({ text }: { text: string }) => <p role="alert" className={styles.error}>{text}</p>;
+
+/** Runs one action at a time and turns whatever goes wrong into a sentence. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const running = useRef(false);
+  const run = useCallback(async (action: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true; setBusy(true); setMessage("");
+    try { await action(); } catch (e) { setMessage(explain(e)); } finally { running.current = false; setBusy(false); }
+  }, []);
+  return { run, busy, message };
+}
+
+const labels: Record<Wallet["status"], [string, string]> = {
+  undeployed: ["Not deployed", "plain"], deploying: ["Deploying", "blue"], deployed: ["Deployed", "green"], deploy_failed: ["Deployment failed", "red"],
+};
+export const Status = ({ wallet }: { wallet: Wallet }) => <Pill tone={wallet.onChainProblem ? "red" : labels[wallet.status][1]}>{wallet.onChainProblem ? "Needs attention" : labels[wallet.status][0]}</Pill>;
+export const Pill = ({ tone, children }: { tone: string; children: React.ReactNode }) => <span className={`${styles.pill} ${styles[tone]}`}>{children}</span>;
+
+export function AddressLine({ address, label }: { address: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className={styles.address}>
+      <code>{address}</code>
+      <button type="button" onClick={() => navigator.clipboard.writeText(address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
+        {copied ? "Copied" : "Copy"}<span className="sr-only"> {label}</span>
+      </button>
+      <ExplorerLink path={`address/${address}`}>View<span className="sr-only"> {label} on the block explorer</span></ExplorerLink>
+    </span>
+  );
+}
+
+export const ExplorerLink = ({ path, children }: { path: string; children: React.ReactNode }) => (
+  <a className={styles.link} href={`${network.explorer}/${path}`} target="_blank" rel="noreferrer">{children}<Icon name="out" size={12} /></a>
+);
