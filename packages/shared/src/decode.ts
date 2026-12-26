@@ -77,7 +77,7 @@ export function describeSafeTx(tx: SafeTx, wallet: { chainId: number; safe: Addr
         ...(moduleEnabled ? [] : ["Let that permission contract act on this wallet, within the roles you set"]),
         ...(replaces ? [`Remove all access that ${replaces.agent} has to this wallet`] : []),
         `Let ${added.agent} make one kind of call: a transfer of 0 USDC to you, ${wallet.owner}`,
-        `End that access automatically at ${new Date(expiresAt * 1000).toISOString()}`,
+        `End that access automatically at ${new Date(expiresAt * 1000).toUTCString()}`,
       ],
     };
   } catch (error) {
