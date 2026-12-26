@@ -1,0 +1,158 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { BrandIcon } from "@/components/brand-icon";
+import { Logo } from "@/components/logo";
+import { type Agent, ApiError, type User, type Wallet, api } from "@/lib/api";
+import { type BrowserWallet, explain, network, signIn, watchWallets } from "@/lib/browser-wallet";
+import { Button, Field, Message, Status, short, useAction } from "./parts";
+import { WalletDetail } from "./wallet-detail";
+import styles from "./dashboard.module.css";
+
+const REMEMBERED = "wally:wallet-app";
+
+export function Dashboard() {
+  const [apps, setApps] = useState<BrowserWallet[]>([]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null | "loading">("loading");
+  const [error, setError] = useState("");
+
+  useEffect(() => watchWallets((found) => setApps((list) => (list.some((w) => w.info.uuid === found.info.uuid) ? list : [...list, found]))), []);
+  useEffect(() => {
+    api<{ user: User }>("GET", "/me").then(
+      ({ user }) => { setChosen(localStorage.getItem(REMEMBERED)); setUser(user); },
+      (e) => { if (!(e instanceof ApiError && e.status === 401)) setError(explain(e)); setUser(null); },
+    );
+  }, []);
+
+  const choose = (wallet: BrowserWallet) => { localStorage.setItem(REMEMBERED, wallet.info.rdns); setChosen(wallet.info.rdns); };
+  const signOut = async () => { await api("POST", "/auth/logout").catch(() => {}); setUser(null); };
+  const signedOut = useCallback(() => setUser(null), []);
+  const app = apps.find((w) => w.info.rdns === chosen) ?? null;
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.bar}>
+        <Link href="/" aria-label="Wally home"><Logo /></Link>
+        <span className={styles.network}><BrandIcon name="base" size={14} />{network.name}<em>Test network</em></span>
+        {user && user !== "loading" && (
+          <span className={styles.account}><code title={user.address}>{short(user.address)}</code><Button quiet onClick={signOut}>Sign out</Button></span>
+        )}
+      </header>
+      <main className={styles.main}>
+        {user === "loading" ? <p className={styles.muted} role="status">Loading…</p>
+          : user ? <Wallets user={user} app={app} apps={apps} onChoose={choose} onSignedOut={signedOut} />
+          : <SignIn apps={apps} error={error} onSignedIn={(wallet, signedIn) => { choose(wallet); setUser(signedIn); }} />}
+      </main>
+    </div>
+  );
+}
+
+function SignIn({ apps, error, onSignedIn }: { apps: BrowserWallet[]; error: string; onSignedIn: (wallet: BrowserWallet, user: User) => void }) {
+  const { run, busy, message } = useAction();
+  return (
+    <section className={`${styles.card} ${styles.narrow}`}>
+      <h1>Sign in with your wallet app</h1>
+      <p>The account you use here will own the wallets you create. Wally never sees its key.</p>
+      <AppPicker apps={apps} disabled={busy} onPick={(wallet) => run(async () => onSignedIn(wallet, await signIn(wallet)))} />
+      <Message text={message || error} />
+      {busy && <p className={styles.muted} role="status">Continue in your wallet app…</p>}
+    </section>
+  );
+}
+
+export function AppPicker({ apps, disabled, onPick }: { apps: BrowserWallet[]; disabled?: boolean; onPick: (wallet: BrowserWallet) => void }) {
+  if (!apps.length) return <p className={styles.note}>No wallet app was found in this browser. Install one, such as a browser extension, then reload this page.</p>;
+  return (
+    <ul className={styles.apps}>
+      {apps.map((wallet) => (
+        <li key={wallet.info.uuid}>
+          <button type="button" disabled={disabled} onClick={() => onPick(wallet)}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- a data URI announced by the wallet app */}
+            {wallet.info.icon.startsWith("data:image/") && <img src={wallet.info.icon} alt="" width={24} height={24} />}
+            {wallet.info.name}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type WalletsProps = { user: User; app: BrowserWallet | null; apps: BrowserWallet[]; onChoose: (wallet: BrowserWallet) => void; onSignedOut: () => void };
+
+function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
+  const [wallets, setWallets] = useState<Wallet[] | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    try {
+      const [w, a] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents")]);
+      setWallets(w.data); setAgents(a.data); setError("");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onSignedOut();
+      else setError(explain(e));
+    }
+  }, [onSignedOut]);
+  const deploying = wallets?.some((w) => w.status === "deploying") ?? false;
+  useEffect(() => {
+    const first = setTimeout(reload, 0);
+    const timer = setInterval(reload, deploying ? 2_000 : 30_000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [reload, deploying]);
+
+  if (!wallets) return <><p className={styles.muted} role="status">Loading your wallets…</p><Message text={error} /></>;
+  const current = wallets.find((w) => w.id === selected) ?? wallets[0];
+  const form = <CreateWallet first={!wallets.length} onCancel={() => setCreating(false)} onCreated={async (w) => { await reload(); setSelected(w.id); setCreating(false); }} />;
+
+  return (
+    <>
+      <Message text={error} />
+      {!wallets.length ? form : (
+        <div className={styles.columns}>
+          <nav aria-label="Your wallets" className={styles.list}>
+            <h1>Your wallets</h1>
+            <ul>
+              {wallets.map((w) => (
+                <li key={w.id}>
+                  <button type="button" aria-current={!creating && w.id === current?.id ? "true" : undefined} onClick={() => { setSelected(w.id); setCreating(false); }}>
+                    <span>{w.name}</span><Status wallet={w} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Button quiet onClick={() => setCreating(true)}>New wallet</Button>
+          </nav>
+          {creating ? form : current && <WalletDetail key={current.id} wallet={current} user={user} agents={agents} app={app} apps={apps} onChoose={onChoose} onChanged={reload} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+function CreateWallet({ first, onCreated, onCancel }: { first: boolean; onCreated: (wallet: Wallet) => Promise<void>; onCancel: () => void }) {
+  const { run, busy, message } = useAction();
+  // One key per form, so pressing the button twice or retrying after a lost reply cannot create two wallets.
+  const [key] = useState(() => crypto.randomUUID());
+  return (
+    <section className={`${styles.card} ${first ? styles.narrow : ""}`}>
+      <h2>{first ? "Create your first wallet" : "New wallet"}</h2>
+      <p>You will be its only owner. You can link an agent afterwards, with limited access that you can remove.</p>
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        const name = String(new FormData(e.currentTarget).get("name"));
+        void run(async () => onCreated(await api<Wallet>("POST", "/wallets", { name }, { "idempotency-key": key })));
+      }}>
+        <Field label="Wallet name" name="name" placeholder="Travel agent" required maxLength={60} autoComplete="off" />
+        <div className={styles.actions}>
+          <Button type="submit" disabled={busy}>{busy ? "Creating…" : "Create wallet"}</Button>
+          {!first && <Button quiet onClick={onCancel}>Cancel</Button>}
+        </div>
+      </form>
+      <Message text={message} />
+    </section>
+  );
+}
