@@ -1,0 +1,26 @@
+{
+  "name": "@wally/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./test/fork.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "2.58.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "@safe-global/protocol-kit": "9.0.0",
+    "@safe-global/safe-deployments": "1.37.68",
+    "@types/node": "^22",
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
+  }
+}
