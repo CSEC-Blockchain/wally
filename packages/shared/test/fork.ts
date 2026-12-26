@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { type Address, type Hex, createPublicClient, createTestClient, createWalletClient, http, publicActions, toHex, walletActions, TransactionReceiptNotFoundError } from "viem";
@@ -11,24 +11,62 @@ const freePort = () => new Promise<number>((resolve) => {
   const s = createServer().listen(0, () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); });
 });
 
-const forkUrl = process.env.FORK_RPC_URL ?? "https://sepolia.base.org";
+type Options = {
+  forkUrl?: string;
+  block?: string;
+  /** How long one attempt may take. It normally needs about 2 seconds. Two attempts must fit in a 60 second hook. */
+  patience?: number;
+};
+const ATTEMPTS = 2;
 
 /** A recent block, rounded so that runs close together share anvil's on-disk cache. */
-async function forkBlock() {
+async function forkBlock(forkUrl: string) {
   if (process.env.FORK_BLOCK) return process.env.FORK_BLOCK;
   const latest = await createPublicClient({ transport: http(forkUrl) }).getBlockNumber();
   return String((latest / 2000n) * 2000n);
 }
 
-/** A local chain that runs the real contracts, copied on demand from Base Sepolia. */
-export async function startFork() {
-  const [port, block] = await Promise.all([freePort(), forkBlock()]);
+/**
+ * A local chain that runs the real contracts, copied on demand from Base Sepolia. The public network sometimes stops
+ * answering, so a fork that is not ready in time is stopped and started once more. If that fails too, the error says why.
+ */
+export async function startFork({ forkUrl = process.env.FORK_RPC_URL ?? "https://sepolia.base.org", block, patience = 25_000 }: Options = {}) {
+  const reasons: string[] = [];
+  while (reasons.length < ATTEMPTS) {
+    const anvil: Anvil = { said: "" };
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`not ready after ${patience / 1000} s`)), patience); });
+    try {
+      return await Promise.race([launch(anvil, forkUrl, block), late]);
+    } catch (e) {
+      anvil.abandoned = true;
+      await anvil.kill?.();
+      reasons.push(`${(e as Error).message}${anvil.said && `\nanvil said: ${anvil.said.trim()}`}`);
+      console.warn(`Fork attempt ${reasons.length} failed: ${reasons.at(-1)}`);
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error(`No fork of Base Sepolia after ${ATTEMPTS} attempts.\n${reasons.join("\n")}`);
+}
+
+type Anvil = { said: string; abandoned?: boolean; kill?: () => Promise<void> };
+
+async function launch(anvil: Anvil, forkUrl: string, fixedBlock?: string) {
+  const [port, block] = await Promise.all([freePort(), fixedBlock ?? forkBlock(forkUrl)]);
+  if (anvil.abandoned) throw new Error("abandoned");
   const bin = createRequire(import.meta.url).resolve("@foundry-rs/anvil/package.json").replace(/package\.json$/, "") + "bin.mjs";
-  const child: ChildProcess = spawn(process.execPath, [bin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", "--retries", "20", "--timeout", "2000", "--fork-retry-backoff", "100", "--no-rate-limit"], { stdio: "ignore" });
+  // Its own process group: the package is a wrapper, and only a signal to the group is sure to end a stuck anvil.
+  const child = spawn(process.execPath, [bin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", "--retries", "20", "--timeout", "2000", "--fork-retry-backoff", "100", "--no-rate-limit"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
+  const signal = (name: NodeJS.Signals) => { try { process.kill(-child.pid!, name); } catch { /* already gone */ } };
+  const onExit = () => signal("SIGKILL");
+  process.once("exit", onExit);
+  const ended = new Promise<void>((resolve) => child.once("close", () => { process.off("exit", onExit); resolve(); }));
+  anvil.kill = async () => { signal("SIGKILL"); await ended; };
+  child.stderr.on("data", (d) => { anvil.said = (anvil.said + d).slice(-2_000); });
   const url = `http://127.0.0.1:${port}`;
   const client = createTestClient({ mode: "anvil", chain: baseSepolia, transport: http(url), pollingInterval: 50 }).extend(publicActions).extend(walletActions);
-  for (let i = 0; ; i++) {
-    try { await client.getBlockNumber(); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 200)); }
+  while (true) {
+    if (child.exitCode !== null || child.signalCode) { await ended; throw new Error("anvil stopped"); }
+    try { await client.getBlockNumber(); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
   }
   const relayer = privateKeyToAccount(generatePrivateKey());
   await client.setBalance({ address: relayer.address, value: 10n ** 18n });
@@ -45,7 +83,7 @@ export async function startFork() {
     throw new Error(`Not mined after 20 seconds: ${hash}`);
   };
   for (const own of Object.values(ownContracts)) if (!(await client.getCode({ address: own.address }))) await send(own.call);
-  return { url, client, send, relayer, stop: () => { child.kill("SIGINT"); /* a clean exit saves the cache */ } };
+  return { url, client, send, relayer, stop: () => signal("SIGINT") /* a clean exit saves the cache */ };
 }
 
 export const account = () => privateKeyToAccount(generatePrivateKey());
