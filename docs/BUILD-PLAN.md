@@ -1,6 +1,8 @@
 # Wally: Building Week Plan
 
-Five working days, three developers. Implementation has not started. Requirement and acceptance IDs refer to the [PRD](PRD.md).
+> **Progress:** wallet infrastructure (Phase 1) is built and verified on Base Sepolia: the expiry contract, encoders, sign-in, wallet creation, delegation without spending, revocation, API, worker and dashboard. **Next:** the policy role and evaluator from [POLICY-ENGINE](POLICY-ENGINE.md), then agent payments. The day-by-day plan below is the original and has not been rescheduled.
+
+Five working days, three developers. Requirement and acceptance IDs refer to the [PRD](PRD.md).
 
 **The one goal:** a payment outside policy reverts on Base Sepolia, live, even when Wally is bypassed. Protect that before anything else.
 

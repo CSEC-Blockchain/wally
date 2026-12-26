@@ -70,6 +70,8 @@ Every agent payment is checked twice, for different reasons.
 
 ### 4.1 Wallet creation
 
+> **Phase 1** splits this flow. The owner creates a wallet (address only), deploys it, and links an agent later with one signature. There is no policy yet: the role is [link only](SMART-ACCOUNT.md#11-the-phase-1-role-link-only). The event watcher is also not built: the worker re-reads each wallet's owner, modules and agent access every 5 minutes, and the API reads them on demand.
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -222,13 +224,13 @@ Approval does not "unlock" the agent. It is a separate payment authorised by the
 
 Wally deliberately does **not** depend on the hosted Safe Transaction Service, the hosted Zodiac API, or an ERC-4337 bundler.
 
-## 8. Proposed Phase 1 repository layout
+## 8. Repository layout
 
 ```
 apps/web          Next.js dashboard
 apps/api          HTTP API and worker entry points
-packages/shared   Zod schemas, types, addresses, ABIs, payload encoding
-packages/sdk      Public TypeScript SDK
+packages/shared   Addresses, ABIs, encoding, decoding and chain reads, used by the API and dashboard
+packages/sdk      Public TypeScript SDK (not started)
 contracts         Foundry project: expiry condition and fork tests
 ```
 
