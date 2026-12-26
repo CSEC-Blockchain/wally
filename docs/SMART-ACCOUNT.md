@@ -2,7 +2,7 @@
 
 ## 1. Recommendation
 
-**A Safe v1.4.1 account, with a Zodiac Roles Modifier v2.1.1 enabled as its only module.** The human owns the Safe. The agent's address is a member of one narrowly scoped role. One small custom contract adds policy expiry.
+**A Safe v1.4.1 account, with a Zodiac Roles Modifier v2.1.1 enabled as its only module.** The human owns the Safe. The agent's address is a member of one narrowly scoped role. Two small custom contracts fill gaps in Roles: one adds expiry, the other makes limit changes safe.
 
 Wally writes no wallet, signature or custody code.
 
@@ -35,6 +35,8 @@ Base Sepolia, chain ID **84532**. Code presence at each address was checked by R
 | Zodiac ModuleProxyFactory | `0x000000000000aDdB49795b0f9bA5BC298cDda236` |
 | USDC (6 decimals) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Wally expiry condition | `0x988f1f2eF456E06952E91D9217A94CCddE0A7Dc4` ([deployment](https://sepolia.basescan.org/tx/0x97d0b41fde6f2aa5d512d8b3851662b6efe8085d56d07daff0f71a4ddc4c6a8f), 2026-12-26) |
+| EURC (6 decimals, [listed by Circle](https://developers.circle.com/stablecoins/eurc-contract-addresses)) | `0x808456652fdb597867f38412077A9182bf77359F` |
+| Wally budget check | `0x18852142BD3d28C0Ed2594098c99319707a022bd` (fixed by CREATE2; **not deployed yet**) |
 
 The code uses these from one place, `packages/shared/src/chain.ts`, together with the expected code hash of each. The API and worker refuse to start if the chain ID or any hash differs. The four Safe hashes match those Safe publishes. The Roles mastercopy's source is not verified on the Base Sepolia explorer, so its hash proves only that the code has not changed since we recorded it.
 
@@ -67,13 +69,13 @@ The **owner** may have an EIP-7702 delegation, because some wallet apps add one 
 
 ## 5. Permission model
 
-Each policy version maps to one role with exactly one permitted function: `transfer(address,uint256)` on USDC, with no ETH value and no delegatecall.
+Each policy version maps to one role. It permits `transfer(address,uint256)` on each approved token and the approved methods of approved contracts, with no ETH value and no delegatecall. The rules an owner can set are in [POLICY-ENGINE §3](POLICY-ENGINE.md#3-policy-schema).
 
 **Role key.** `bytes32("agent-v<version>")`. A new policy version always gets a **new role key**, because the key is part of what the agent signs. Rotating it invalidates every earlier signed payload in one step.
 
-**Budget key.** `bytes32("daily")`, stable across versions so that spending carries over.
+**Budget keys.** `bytes32("USDC-daily")`, `USDC-weekly`, `EURC-monthly` and so on, stable across versions so that spending carries over.
 
-**Condition tree** passed to `scopeFunction`:
+**Condition tree** for a token transfer:
 
 ```
 Calldata  Matches
@@ -83,9 +85,13 @@ Calldata  Matches
 │   │   └── EqualTo <recipient n>        (1 to 50)
 │   └── Custom  <expiry contract ++ uint96 expiry timestamp>
 └── And                                  (parameter 1: amount)
-    ├── LessThan <perTransactionLimit + 1>
-    └── WithinAllowance "daily"
+    ├── LessThan <perPayment + 1>
+    ├── WithinAllowance "USDC-daily"
+    ├── WithinAllowance "USDC-weekly"    (if set)
+    └── WithinAllowance "USDC-monthly"   (if set)
 ```
+
+An approved contract method gets `Calldata Matches` with only the expiry condition. We never use Roles' simpler `allowFunction`, because it has no place for an expiry.
 
 Notes for the implementer:
 - Conditions are a flat array in breadth-first order; each entry is `(parent, paramType, operator, compValue)`.
@@ -108,6 +114,10 @@ function check(address, uint256, bytes calldata, Enum.Operation, uint256, uint25
 
 It can only *deny*. If it were broken in the permissive direction, all other limits would still apply.
 
+### Budget check
+
+`setAllowance` overwrites the remaining balance and nothing in Safe or Roles can make that depend on the current value. `BudgetCheck.check(roles, key, expectedBalance, expectedTimestamp)` is a view function that reverts unless the stored allowance is exactly what the owner saw. It is a step in the owner's batch, so either everything applies or nothing does. It has no owner, storage, upgrade path or token access, and is only included when a limit that already exists changes. See [POLICY-ENGINE §5](POLICY-ENGINE.md#5-spending-limit-accounting).
+
 ## 6. Wallet setup
 
 1. **Relayer deploys the Safe** with `createProxyWithNonce`: owners `[human]`, threshold 1, no module setup call, no payment.
@@ -118,10 +128,10 @@ It can only *deny*. If it were broken in the permissive direction, all other lim
 |---|---|---|
 | 1 | ModuleProxyFactory | `deployModule(rolesMastercopy, setUp(safe, safe, safe), salt)` |
 | 2 | Safe | `enableModule(roles)` |
-| 3 | Roles | `setAllowance("daily", limit, limit, limit, periodSeconds, 0)` |
-| 4 | Roles | `scopeTarget(role, USDC)` |
-| 5 | Roles | `scopeFunction(role, USDC, transfer, conditions, None)` |
-| 6 | Roles | `assignRoles(agent, [role], [true])` |
+| 3 | BudgetCheck | `check(…)` for each existing limit that changes |
+| 4 | Roles | `setAllowance(key, limit, limit, balance, period, windowStart)` for each new or changed limit |
+| 5 | Roles | `scopeTarget` and `scopeFunction` for each approved token, contract and method |
+| 6 | Roles | `assignRoles` to remove earlier roles and add the new one |
 
 The Roles address is known in advance (CREATE2). If someone front-runs step 1 with identical parameters, the result is the same contract owned by the same Safe, but step 1 would then revert. The worker detects existing code and regenerates the batch without step 1.
 
@@ -137,8 +147,8 @@ The agent signs EIP-712 data; anyone may submit it.
 |---|---|
 | Domain | `{ chainId: 84532, verifyingContract: <Roles instance> }` |
 | Type | `ModuleTx(bytes data, bytes32 salt)` |
-| `data` | ABI-encoded `execTransactionWithRole(USDC, 0, transfer(to, amount), 0, roleKey, true)` |
-| `salt` | `keccak256("wally:tx:" ++ transactionId)` |
+| `data` | ABI-encoded `execTransactionWithRole(target, 0, call, 0, roleKey, true)`, for example `transfer(to, amount)` on USDC |
+| `salt` | `keccak256("wally:transaction:" ++ transactionId)` |
 | Final calldata | `data ++ salt ++ r ++ s ++ v` |
 
 The Roles contract recovers the signer, requires it to be an enabled member, and records the hash as consumed. Because the salt comes from the transaction ID, one Wally transaction can execute **at most once**, whatever the backend does.
@@ -156,7 +166,7 @@ A standard Safe transaction, `USDC.transfer(to, amount)`, signed by the owner as
 | `ConditionViolation(5, …)` | `0xd0a9bf58` | Recipient not approved (`OrViolation`) |
 | `ConditionViolation(9, …)` | | Over the per-transaction limit |
 | `ConditionViolation(16, …)` | | Policy expired |
-| `ConditionViolation(17, key)` | | Over the periodic limit |
+| `ConditionViolation(17, key)` | | Over a daily, weekly or monthly limit; `key` says which |
 | `ConditionViolation(2 or 3, …)` | | Wrong contract or function |
 | `NoMembership()` | `0xfd8e9f28` | Role revoked or rotated |
 | `NotAuthorized(address)` | `0x4a0bfec1` | Signer is not a member |
@@ -164,9 +174,9 @@ A standard Safe transaction, `USDC.transfer(to, amount)`, signed by the owner as
 
 ## 8. Policy changes and revocation
 
-**Change policy** (one owner signature): set the allowance if the limit changed, scope the new role, then `assignRoles(agent, [old, new], [false, true])`.
+**Change policy** (one owner signature): the batch of §6 without the setup steps.
 
-`setAllowance` overwrites the remaining balance. The new balance must be `max(0, newLimit − spentThisPeriod)` with the current period start preserved; otherwise a policy edit would silently refill the budget. The backend computes it from chain state when preparing the transaction. A payment landing between preparation and execution can be under-counted by that payment's amount.
+`setAllowance` overwrites the remaining balance. The new balance must be `max(0, newLimit − spentThisPeriod)` with the current period start preserved; otherwise a policy edit would silently refill the budget. The backend computes it from chain state when preparing the transaction, and the dashboard recomputes it from its own read. If a payment lands before the change does, `BudgetCheck` reverts the change and the owner signs again.
 
 **Revoke**, from softest to hardest:
 
@@ -220,9 +230,24 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 | [Owner replaces the agent](https://sepolia.basescan.org/tx/0xbd9e2ee2de42ea839e086747442e377425e379b49315f1a708535e288e964fd4) | 346,022 |
 | [Owner revokes the agent](https://sepolia.basescan.org/tx/0x8e80519a2fc596d2da672bebb8e3d3c4813fa3d4ba328170e0432d793b4d2309) | 75,370 |
 
-**Still not verified:** wallet-app signing screens (A2), real transactions with the full spending policy of §5, and audit coverage of the exact deployed bytecode.
+**Phase 2** (2026-12-26) ran the full spending policy on a **local fork** that executes the real Base Sepolia contract code, with `BudgetCheck` deployed on the fork only. 36 fork tests call the contracts directly, without Wally's API. **It has not been run on the live network yet.**
+
+| Behaviour, contracts called directly | Result |
+|---|---|
+| Each limit at its exact value, and one unit over | Allowed, reverts |
+| Daily, weekly and monthly limits together, and their refills | Each blocks on its own |
+| Unapproved recipient, token, contract or method; ETH; delegatecall; `approve` | All revert |
+| Agent changes its rules, budgets, roles or the Safe's owners | Reverts |
+| 20 payments in one block over the daily limit | Only the limit's worth succeeds |
+| A payment lands while the owner signs a limit change | The change reverts. Without `BudgetCheck` it succeeds and the payment is forgotten |
+| Replay, old version, disabled, revoked, expired | All revert |
+| Gas on the fork | Payment about 180k to 220k with one recipient; first setup about 1.1M with two tokens; largest policy about 4.3M |
+
+**Still not verified:** wallet-app signing screens (A2), the spending policy with real transactions, and audit coverage of the exact deployed bytecode.
 
 ## 11. The Phase 1 role: link only
+
+> The API still supports this role. The dashboard no longer creates it: an owner now sets a policy directly.
 
 Phase 1 links an agent without letting it spend. The role's key is `link-<n>`, where `n` grows with every link, and it permits exactly one call:
 
@@ -233,7 +258,7 @@ Phase 1 links an agent without letting it spend. The role's key is `link-<n>`, w
 | Amount | Exactly 0 |
 | Time | Before the expiry, through the expiry condition |
 
-The agent proves it holds the delegated key by signing this call. It moves nothing. There is no allowance. Phase 2 replaces the role with the `agent-v<n>` policy role of §5, using one owner signature and the same rotation as a policy change.
+The agent proves it holds the delegated key by signing this call. It moves nothing. There is no allowance. Phase 2 can replace the role with the `agent-v<n>` policy role of §5, using one owner signature and the same rotation as a policy change.
 
 Two behaviours to design around:
 

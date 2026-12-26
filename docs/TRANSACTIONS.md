@@ -2,6 +2,15 @@
 
 A **transaction** here is one payment *intent*. It may produce zero, one or several on-chain attempts, but it must move money **at most once**.
 
+> **Phase 2** implements the agent path. Differences from the design below:
+>
+> - No approvals, so no `pending_approval` or `declined`. `path` is called `source`: `api` or `direct`.
+> - `failed → confirmed` and `expired → confirmed` happen when the scanner finds the signed payload executed later.
+> - A stored signature is kept when a payment fails and `signatureLive` is `true` whenever one exists, because the agent may have kept its own copy.
+> - `confirmed` needs a successful receipt, `HashExecuted` with the expected hash and, for a transfer, the exact `Transfer` event.
+> - No finality tracking, reorganisation handling, fee replacement or 10-minute limit yet. Events are scanned every 4 seconds, up to 3 blocks behind the latest.
+> - Failure codes are the [reason codes](POLICY-ENGINE.md#4-evaluation) plus `transaction_reverted`, `verification_failed`, `simulation_reverted` and `relay_unavailable`.
+
 ## 1. State machine
 
 ```mermaid
@@ -55,7 +64,7 @@ Each transaction also has a `path`: `agent` (through Roles), `owner` (through a 
 |---|---|---|---|
 | 1 | Agent requests | SDK → API | `to`, `token`, `amount`, idempotency key |
 | 2 | Validate | API | Authentication, schema, wallet belongs to agent |
-| 3 | Evaluate | API | [POLICY-ENGINE §4](POLICY-ENGINE.md#4-evaluation-sequence), under a wallet row lock |
+| 3 | Evaluate | API | [POLICY-ENGINE §4](POLICY-ENGINE.md#4-evaluation), under a wallet row lock |
 | 4 | Route | API | `awaiting_signature`, `pending_approval` or `rejected` |
 | 5 | Execute | Worker | Verify signature, simulate, broadcast |
 | 6 | Verify result | Worker | §7 |

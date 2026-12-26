@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "deploy-contracts": "tsx --env-file-if-exists=.env scripts/deploy-contracts.ts",
-    "verify-live": "tsx --env-file-if-exists=.env scripts/verify-live.ts"
+    "verify-live": "tsx --env-file-if-exists=.env scripts/verify-live.ts",
+    "verify-live-policy": "tsx --env-file-if-exists=.env scripts/verify-live-policy.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.2.0",

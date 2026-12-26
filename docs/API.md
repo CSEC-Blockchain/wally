@@ -1,6 +1,6 @@
 # Wally: Backend and API Specification
 
-Base path `/v1`, JSON over HTTPS. **Section 5 lists what is implemented** (Phase 1). Sections 3 and 4 also describe later phases, and section 5 takes precedence where they differ.
+Base path `/v1`, JSON over HTTPS. **Section 5 lists what is implemented** (Phases 1 and 2). Sections 3 and 4 also describe later phases, and section 5 takes precedence where they differ.
 
 ## 1. Conventions
 
@@ -223,9 +223,9 @@ type Approval = { id: string; transactionId: string; status: "pending" | "approv
 
 **Rate limits (initial):** 60 transaction requests per minute per agent; 600 requests per minute per project; 10 per minute per IP on `/auth/*`. At most 20 transactions per wallet in non-final states.
 
-## 5. Implemented in Phase 1
+## 5. Implemented
 
-**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, policies, payments, approvals, pausing and webhooks.
+**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, approvals, pausing, long-polling and webhooks.
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
@@ -238,21 +238,39 @@ type Approval = { id: string; transactionId: string; status: "pending" | "approv
 | `GET /wallets`, `GET /wallets/{id}` | S; the second also A | Metadata and deployment status |
 | `POST /wallets/{id}/deploy` | S | 202. Repeating it is harmless |
 | `GET /wallets/{id}/balance` | S, A | `{ usdc, blockNumber, asOf }`, read from the chain on every call |
-| `GET /wallets/{id}/events` | S | The wallet's last 50 audit events |
+| `GET /wallets/{id}/events` | S | The wallet's audit events, newest first |
 | `POST /wallets/{id}/delegation` | S | `{ agentId, expiresAt }`. Creates a link and the owner action to sign |
 | `GET /wallets/{id}/delegation` | S, A | Stored record plus `onChain`: whether the chain authorises the agent now |
 | `POST /wallets/{id}/delegation/revoke` | S | Creates the revocation for the owner to sign |
 | `POST /wallets/{id}/delegation/check` | A | Returns the one call the agent must sign to prove its access |
 | `GET /delegation-checks/{id}`, `POST …/signature` | A | Submit that signature once; the worker relays it |
-| `GET /owner-actions/{id}`, `POST …/prepare`, `/signature`, `/cancel` | S | As in section 3.5. Kinds: `link_agent`, `revoke_agent` |
+| `GET /owner-actions/{id}`, `POST …/prepare`, `/signature`, `/cancel` | S | As in section 3.5. Kinds: `link_agent`, `install_policy`, `disable_policy`, `revoke_agent` |
+| `POST /wallets/{id}/policies` | S | `{ agentId, policy }` with [`PolicyRules`](POLICY-ENGINE.md#3-policy-schema). Creates a version and the owner action to sign. 201 `{ policy, ownerAction }`. 422 `invalid_policy` lists each wrong field in `details.fields` |
+| `GET /wallets/{id}/policies`, `/policies/{version}` | S | Every version. There is no update or delete |
+| `GET /wallets/{id}/policy` | S, A | The version in force, or the one switched off, with live `budgets`: `limit`, `spent`, `reserved`, `available`, `resetsAt` |
+| `POST /wallets/{id}/policy/disable` | S | Stops relaying now, and creates the on-chain removal for the owner to sign |
+| `POST /wallets/{id}/transactions/evaluate` | S, A | A dry run: `{ outcome, reasons, policyVersion }`. Nothing is stored or reserved |
+| `POST /wallets/{id}/transactions` | A | Needs `Idempotency-Key`. Evaluates, records and reserves. 201, or 200 for a repeat. If allowed, returns `typedData` to sign |
+| `POST /transactions/{id}/signature` | A | `{ signature }`, within 5 minutes. 202 |
+| `GET /wallets/{id}/transactions`, `GET /transactions/{id}` | S, A (own) | Payments with their decision, failure and transaction hash |
 
 ```ts
 type WalletStatus = "undeployed" | "deploying" | "deployed" | "deploy_failed";
-type DelegationStatus = "awaiting_signature" | "submitted" | "active" | "revoked" | "failed" | "cancelled";
+type DelegationStatus = "awaiting_signature" | "submitted" | "active" | "disabled" | "revoked" | "failed" | "cancelled";
+
+type TransactionRequest =
+  | { type: "transfer"; token: "USDC" | "EURC" | Address; to: Address; amount: string }
+  | { type: "call"; to: Address; data: Hex };       // an approved contract method
+type TransactionStatus = "rejected" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired";
 ```
+
+- A request that breaks the policy is **not** an HTTP error. It is recorded with `status: "rejected"` and every reason ([codes](POLICY-ENGINE.md#4-evaluation)). An unknown `type` is answered the same way.
+- The server never accepts a payload. It rebuilds the one to sign, and the one to send, from its stored request.
+- `signatureLive: true` on a failed payment means its signature could still be used on-chain while that policy version is in force. Do not simply ask again with a new key.
+- `source: "direct"` marks a payment made without the API.
 
 - `undeployed`: the address is known and can receive funds, but holds no code. `deployed` and `active` are set only after reading the chain back.
 - An expired delegation stays `active` in the database. `onChain.reason` is `expired`, because the chain's clock decides.
 - An agent sees only the wallet it is linked to. Any other wallet is a 404.
 - If the chain cannot be read, the answer is 503 `chain_unavailable`, never an old value.
-- **Limits:** 20 per minute per IP on `/auth/*`; 300 requests and 40 changes per minute per caller; 10 checks per hour per agent; 10 wallets per project; access for 5 minutes to 90 days. Counters are held in memory, so they apply per API process.
+- **Limits:** 20 per minute per IP on `/auth/*`; 300 requests per minute per caller; 40 changes per minute for a person and 120 for an agent; 120 payments an hour per agent; 20 unfinished payments per wallet; 10 checks per hour per agent; 10 wallets per project; access for 5 minutes to 90 days. Counters are held in memory, so they apply per API process.

@@ -4,7 +4,7 @@ Wally builds on Safe and Zodiac Roles. **That does not make Wally secure.** Safe
 
 Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally software), **Operational** (people and process).
 
-> **Phase 1 status.** Implemented: wallets, delegation that cannot spend, revocation and the controls listed in [§7](#7-phase-1-controls-and-gaps). Everything about payments, policies and approvals below is still a design.
+> **Status.** Implemented: wallets, spending policies, agent payments, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Human approvals, webhooks and project keys are still a design, and what is said about them below describes the intention.
 
 ## 1. Trust assumptions
 
@@ -13,6 +13,7 @@ Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally sof
 | The owner's key and wallet app | Ultimate control | Total loss of the wallet |
 | Safe 1.4.1, Roles 2.1.1, USDC contracts | Correct behaviour | Possible total loss |
 | Base Sepolia sequencer | Ordering, inclusion | Delay or censorship, not theft |
+| Contracts an owner approves | Doing only what the owner expects | Loss outside the limits, see [POLICY-ENGINE §3](POLICY-ENGINE.md#3-policy-schema) |
 | Our condition encoder | The on-chain policy means what the UI says | Limits silently wrong |
 | The browser and dashboard code | Showing the owner what they sign | Owner could sign something harmful |
 
@@ -67,7 +68,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | **Scenario** | The agent skips the API; uses `approve` or `transferFrom`; batches calls; or the policy was encoded wrongly |
 | **Impact** | Spending outside policy |
 | **Mitigation** | Checks run in the contract; one contract and one function in scope; no delegatecall; no unwrappers: **On-chain**. Shared encoder, read-back before activation, differential tests: **Off-chain** |
-| **Residual** | Pause, `approvalMaximum` and routing choices *are* bypassable by design ([list](POLICY-ENGINE.md#2-what-enforces-each-policy)) |
+| **Residual** | The stop while a removal waits for a signature *is* bypassable ([list](POLICY-ENGINE.md#2-what-enforces-each-policy)) |
 
 ### T5. Malicious recipient addresses
 
@@ -102,7 +103,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 |---|---|
 | **Scenario** | A bug in Roles, Safe, USDC or our expiry condition. Precedent: Roles 2.1.0 accepted forged contract signatures |
 | **Impact** | Up to total loss. A module acts without the owner's signature |
-| **Mitigation** | Pin 2.1.1; plain-account agents only; one module; tiny stateless custom contract that can only deny: **On-chain**. CI blocks the vulnerable address; bytecode hashes checked at startup: **Off-chain**. Subscribe to Safe and Zodiac security notices; rehearse disabling the module; external review before mainnet: **Operational** |
+| **Mitigation** | Pin 2.1.1; plain-account agents only; one module; two tiny stateless custom contracts that can only deny: **On-chain**. CI blocks the vulnerable address; bytecode hashes checked at startup: **Off-chain**. Subscribe to Safe and Zodiac security notices; rehearse disabling the module; external review before mainnet: **Operational** |
 | **Residual** | Unknown bugs. Revocation only helps if someone notices first |
 
 ### T9. Backend or dashboard compromise
@@ -139,7 +140,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | **Scenario** | Many simultaneous requests, or a direct on-chain payment alongside a relayed one, try to exceed the limit |
 | **Impact** | Without protection, overspending |
 | **Mitigation** | The contract checks and reduces the budget in one atomic transaction: **On-chain**. Wallet row lock and reservations avoid needless failures: **Off-chain** |
-| **Residual** | None for overspending within a window. Edges: window boundary (2×), and payments landing during a policy update ([detail](SMART-ACCOUNT.md#8-policy-changes-and-revocation)) |
+| **Residual** | None for overspending within a window. Edges: window boundary (2×), and a payment during a limit change, which cancels the change ([detail](POLICY-ENGINE.md#5-spending-limit-accounting)) |
 
 ### Also considered
 
@@ -154,12 +155,12 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 
 | Step | Action | Speed | Stops relayed payments | Stops direct on-chain payments |
 |---|---|---|---|---|
-| 1 | **Pause** in Wally | Seconds | Yes | **No** |
+| 1 | **Ask for removal** or switching off in Wally | At once | Yes | **No** |
 | 2 | **Revoke on-chain** through Wally (one signature) | Seconds after signing | Yes | Yes |
 | 3 | **Revoke without Wally**: owner calls `assignRoles(…false)` or `disableModule` from another Safe interface | Minutes; owner needs a little ETH | Yes | Yes |
 | 4 | **Move the funds out** | Minutes | n/a | n/a |
 
-The dashboard's "Stop agent" button does step 1 immediately and then asks for the signature for step 2. Until step 2 confirms, it must show: *"Paused in Wally. The agent's key can still act on-chain until you sign."*
+"Switch off spending" and "Remove agent" do step 1 immediately and then ask for the signature for step 2. Until step 2 confirms, the dashboard says that the agent could still pay on its own, within its limits. Cancelling the request resumes relaying.
 
 Step 3 needs the Safe, Roles and agent addresses and the role key, so owners are asked to download these at setup. It must be rehearsed in the building week.
 
@@ -191,18 +192,29 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 
 **Before any real funds:** an independent review of the configuration, encoder and expiry contract; a review of the dashboard's signing flow; an incident response plan; monitored alerts; and a fresh look at the state of Roles v2.
 
-## 7. Phase 1 controls and gaps
+## 7. Controls and known gaps
 
 | Control | Enforced by |
 |---|---|
 | Only the owner's signature changes owners, modules or roles | **On-chain** |
-| The agent can make one harmless call until its expiry, and nothing after revocation | **On-chain** |
+| The agent can act only within its policy, and not at all after its end, disabling or removal | **On-chain** |
+| A limit change cannot refill a budget by accident | **On-chain** (`BudgetCheck`) |
+| Two requests cannot reserve the same money | Off-chain, wallet row lock |
+| A payment counts as paid only if its exact transfer is in the receipt | Off-chain, worker |
+| The browser compares the policy to sign with the one on screen, and checks remaining budgets against its own chain read | Off-chain, in the browser |
 | One API request cannot create two wallets or send two deployments | Off-chain, database constraints and stored transactions |
 | The API process never receives the relayer key; only the worker does | Operational: they are separate processes |
 | The dashboard rebuilds each transaction from its own bytes and refuses anything that is not an exact match. It also recomputes the wallet address and reads owner and balance through its own RPC | Off-chain, in the browser |
 | Session tokens and agent keys are stored as hashes; state changes by cookie need the dashboard's `Origin` | Off-chain |
 
 **Known gaps**
+
+- **Fixed windows.** Up to twice a limit can be spent around a refill.
+- **Approved contracts are outside the limits.** The policy decides which method runs, not what it does.
+- **Signed payments have no deadline.** A failed one can still go through while its policy version is in force, within the limits. A new version, disabling or removal ends it. The dashboard marks these.
+- **Direct payments appear late.** The scanner reads the public RPC in ranges of 200 blocks. If the worker is off, history and warnings wait until it catches up. The limits do not depend on it.
+- **A single RPC answer is trusted** for decisions and status. A lying provider can cause wrong decisions or a wrong status, but not a payment outside the policy.
+- **Circle can freeze** USDC and EURC, for any address.
 
 - **A replaced dashboard remains the most serious risk** (T9). Its checks are code we serve. `/app` cannot be framed, but there is no full Content Security Policy yet.
 - **Gas abuse.** Anyone can sign in with new accounts and ask the relayer to deploy wallets. Per-account and per-IP limits slow this; they do not stop it. Add a global budget before hosting this publicly.

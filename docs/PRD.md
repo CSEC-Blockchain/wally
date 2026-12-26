@@ -1,6 +1,6 @@
 # Wally: Product Requirements
 
-**Status:** Phase 0 specification. Nothing described here is built yet.
+**Status:** product specification from Phase 0. Wallets and spending policies are built on the test network; approvals, the SDK and webhooks are not. See the [build plan](BUILD-PLAN.md).
 **Reading order:** PRD → [ARCHITECTURE](ARCHITECTURE.md) → [SMART-ACCOUNT](SMART-ACCOUNT.md) → [POLICY-ENGINE](POLICY-ENGINE.md) → [TRANSACTIONS](TRANSACTIONS.md) → [API](API.md) → [SDK](SDK.md) → [DATA-MODEL](DATA-MODEL.md) → [SECURITY](SECURITY.md) → [BUILD-PLAN](BUILD-PLAN.md). Rationale and open questions are in [DECISIONS](DECISIONS.md).
 
 ## 1. Vision and positioning
