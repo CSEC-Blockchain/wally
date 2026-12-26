@@ -47,8 +47,9 @@ test("three forks starting together get through a limit of 25 requests a second,
     return ++count <= 25 ? "answer" : "refuse";
   });
   const warnings = vi.spyOn(console, "warn");
-  const forks = await Promise.all([1, 2, 3].map(() => startFork({ forkUrl, cache: false })));
-  for (const fork of forks) fork.stop();
+  const forks = await Promise.allSettled([1, 2, 3].map(() => startFork({ forkUrl, cache: false })));
+  for (const fork of forks) if (fork.status === "fulfilled") fork.value.stop(); // even when another one failed
+  expect(forks.map((f) => f.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
   expect(warnings).not.toHaveBeenCalled();
   warnings.mockRestore();
 }, 60_000);
