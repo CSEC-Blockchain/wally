@@ -5,6 +5,9 @@ import { type Contracts, getNetwork } from "./chain";
 import { type LinkParams, encodeConditions, encodeRoleCall, linkConditions, linkRoleKey } from "./delegation";
 import { type RevertReason, decodeRevert, revertData } from "./decode";
 
+/** Pins reads to the block a receipt came from. A node that does not have it yet errors instead of answering from the past. */
+export type At = { blockNumber?: bigint };
+
 const SENTINEL: Address = "0x0000000000000000000000000000000000000001";
 
 /** Confirms the RPC serves the expected chain and that every pinned contract has the expected code. */
@@ -26,11 +29,11 @@ export type SafeState =
   | { deployed: false }
   | { deployed: true; implementation: Address; owners: readonly Address[]; threshold: number; modules: readonly Address[]; nonce: bigint };
 
-export async function readSafe(client: PublicClient, address: Address): Promise<SafeState> {
-  if (!(await client.getCode({ address }))) return { deployed: false };
-  const read = { address, abi: safeAbi } as const;
+export async function readSafe(client: PublicClient, address: Address, at: At = {}): Promise<SafeState> {
+  if (!(await client.getCode({ address, ...at }))) return { deployed: false };
+  const read = { address, abi: safeAbi, ...at } as const;
   const [slot, owners, threshold, [modules], nonce] = await Promise.all([
-    client.getStorageAt({ address, slot: "0x0" }), // a Safe proxy keeps its implementation in slot 0
+    client.getStorageAt({ address, slot: "0x0", ...at }), // a Safe proxy keeps its implementation in slot 0
     client.readContract({ ...read, functionName: "getOwners" }),
     client.readContract({ ...read, functionName: "getThreshold" }),
     client.readContract({ ...read, functionName: "getModulesPaginated", args: [SENTINEL, 10n] }),
@@ -54,10 +57,10 @@ export function safeProblems(chainId: number, safe: Address, owner: Address, sta
 }
 
 /** Roles must belong to the Safe and act on nothing else. */
-export async function readRoles(client: PublicClient, chainId: number, safe: Address) {
+export async function readRoles(client: PublicClient, chainId: number, safe: Address, at: At = {}) {
   const address = predictRoles(chainId, safe);
-  if (!(await client.getCode({ address }))) return { address, deployed: false, controlledBySafe: false };
-  const read = { address, abi: rolesAbi } as const;
+  if (!(await client.getCode({ address, ...at }))) return { address, deployed: false, controlledBySafe: false };
+  const read = { address, abi: rolesAbi, ...at } as const;
   const all = await Promise.all((["owner", "avatar", "target"] as const).map((functionName) => client.readContract({ ...read, functionName })));
   return { address, deployed: true, controlledBySafe: all.every((a) => isAddressEqual(a, safe)) };
 }
@@ -69,12 +72,12 @@ export type DelegationProbe = { authorized: true } | { authorized: false; reason
  * Roles v2 has no function that lists members, so the contract's own decision is the only direct answer.
  * RPC failures throw: "could not check" must never look like an answer.
  */
-export async function probeDelegation(client: PublicClient, p: { chainId: number; safe: Address; owner: Address; agent: Address; roleNumber: number }): Promise<DelegationProbe> {
+export async function probeDelegation(client: PublicClient, p: { chainId: number; safe: Address; owner: Address; agent: Address; roleNumber: number }, at: At = {}): Promise<DelegationProbe> {
   const roles = predictRoles(p.chainId, p.safe);
   // A call to an address without code succeeds and does nothing, so check first.
-  if (!(await client.getCode({ address: roles }))) return { authorized: false, reason: "roles_not_deployed" };
+  if (!(await client.getCode({ address: roles, ...at }))) return { authorized: false, reason: "roles_not_deployed" };
   try {
-    const { data } = await client.call({ account: p.agent, to: roles, data: encodeRoleCall(p.chainId, p.owner, p.roleNumber) });
+    const { data } = await client.call({ account: p.agent, to: roles, data: encodeRoleCall(p.chainId, p.owner, p.roleNumber), ...at });
     if (data !== pad("0x1")) throw new Error("Unexpected answer from the Roles contract");
     return { authorized: true };
   } catch (error) {
@@ -103,6 +106,6 @@ export function linkMatchesLogs(logs: Log[], p: Pick<LinkParams, "chainId" | "sa
     && a.args.roleKeys.length === 1 && a.args.roleKeys[0] === key && isAddressEqual(a.args.module, p.agent);
 }
 
-export const readUsdcBalance = (client: PublicClient, chainId: number, account: Address): Promise<bigint> =>
-  client.readContract({ address: getNetwork(chainId).contracts.usdc.address, abi: erc20Abi, functionName: "balanceOf", args: [account] });
+export const readUsdcBalance = (client: PublicClient, chainId: number, account: Address, at: At = {}): Promise<bigint> =>
+  client.readContract({ address: getNetwork(chainId).contracts.usdc.address, abi: erc20Abi, functionName: "balanceOf", args: [account], ...at });
 
