@@ -7,7 +7,7 @@ import { BrandIcon } from "@/components/brand-icon";
 import { type Agent, type DelegationState, type OwnerAction, type User, type Wallet, type WalletEvent, api } from "@/lib/api";
 import { type BrowserWallet, chain, explain } from "@/lib/browser-wallet";
 import { LinkAgent } from "./link-agent";
-import { AddressLine, Button, ExplorerLink, Message, Pill, Status, useAction, when } from "./parts";
+import { AddressLine, Button, ExplorerLink, Message, Pill, Status, useAction, useNewest, when } from "./parts";
 import { ReviewAction } from "./review-action";
 import styles from "./dashboard.module.css";
 
@@ -42,20 +42,23 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
   const deployed = wallet.status === "deployed";
   const trusted = addressesMatch(wallet, user);
 
+  const newest = useNewest();
   const load = useCallback(async () => {
+    const isNewest = newest();
     // Read straight from the network in this browser, not through Wally's API.
     const own = (async () => {
       const client = chain as PublicClient;
       const [balance, state] = await Promise.all([readUsdcBalance(client, wallet.chainId, wallet.address), readSafe(client, wallet.address)]);
+      if (!isNewest("chain")) return;
       setView({ balance: formatUnits(balance, 6), verified: state.deployed ? safeProblems(wallet.chainId, wallet.address, user.address, state).length === 0 : null, at: new Date() });
       setChainError(false);
-    })().catch(() => setChainError(true));
+    })().catch(() => { if (isNewest("chain")) setChainError(true); });
     const fromApi = Promise.all([
-      deployed ? api<DelegationState>("GET", `/wallets/${wallet.id}/delegation`).then(setDelegation) : null,
-      api<{ data: WalletEvent[] }>("GET", `/wallets/${wallet.id}/events`).then((e) => setEvents(e.data)),
-    ]).then(() => setError(""), (e) => setError(explain(e)));
+      deployed ? api<DelegationState>("GET", `/wallets/${wallet.id}/delegation`).then((d) => { if (isNewest("delegation")) setDelegation(d); }) : null,
+      api<{ data: WalletEvent[] }>("GET", `/wallets/${wallet.id}/events`).then((e) => { if (isNewest("events")) setEvents(e.data); }),
+    ]).then(() => { if (isNewest("error")) setError(""); }, (e) => { if (isNewest("error")) setError(explain(e)); });
     await Promise.all([own, fromApi]);
-  }, [wallet.id, wallet.address, wallet.chainId, user.address, deployed]);
+  }, [wallet.id, wallet.address, wallet.chainId, user.address, deployed, newest]);
 
   const inFlight = delegation?.ownerActions.find((a) => a.status === "queued" || a.status === "submitted") ?? null;
   const waiting = inFlight !== null; // a boolean, because each load creates a new object and would restart the timer at once

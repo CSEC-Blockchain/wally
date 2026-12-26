@@ -40,6 +40,20 @@ export function useAction() {
   return { run, busy, message };
 }
 
+/** Replies can arrive out of order. Call this when a request starts; the result says whether its reply is still worth showing. */
+export function useNewest() {
+  const started = useRef(0);
+  const shown = useRef<Record<string, number>>({});
+  return useCallback(() => {
+    const request = ++started.current;
+    return (what: string) => {
+      if (request < (shown.current[what] ?? 0)) return false;
+      shown.current[what] = request;
+      return true;
+    };
+  }, []);
+}
+
 const labels: Record<Wallet["status"], [string, string]> = {
   undeployed: ["Not deployed", "plain"], deploying: ["Deploying", "blue"], deployed: ["Deployed", "green"], deploy_failed: ["Deployment failed", "red"],
 };
