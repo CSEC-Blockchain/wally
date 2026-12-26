@@ -9,7 +9,9 @@
     "worker": "tsx src/worker-main.ts",
     "migrate": "tsx src/migrate.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "deploy-contracts": "tsx scripts/deploy-contracts.ts",
+    "verify-live": "tsx scripts/verify-live.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.2.0",
