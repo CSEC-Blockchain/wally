@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { type Page, chromium } from "playwright";
 import { type Hex, hexToString } from "viem";
+import { agentTypedData, attachAgentSignature, checkSalt, compilePolicy, encodeInstallPolicy, encodePolicyCall, encodeTransfer, predictRoles, readAllowances } from "@wally/shared";
 import { account, startHarness } from "../../api/test/harness";
 
 process.env.FORK_PORT = "8545";
@@ -27,6 +28,7 @@ const check = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fa
 /** Announces a wallet app the way browser extensions do (EIP-6963). `owner.reject` makes it decline. */
 async function openAs(owner: { key: ReturnType<typeof account>; reject?: boolean; asked: string[] }, viewport = { width: 1280, height: 900 }) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+  context.setDefaultTimeout(10_000);
   const page = await context.newPage();
   await page.exposeFunction("walletRequest", async ({ method, params }: { method: string; params: string[] }) => {
     owner.asked.push(method);
@@ -90,6 +92,7 @@ try {
   check("declining to sign in is explained", await visible(page, "You declined the request in your wallet app."));
   human.reject = false;
   await press(page, "Test Wallet");
+  const as = await h.signIn(human.key); // the same owner, using the API directly
   check("signed in", await visible(page, "Create your first wallet"));
 
   await page.getByLabel("Wallet name").fill("Travel agent");
@@ -101,59 +104,125 @@ try {
   await press(page, "Deploy wallet");
   check("deployment finishes by itself and ownership is confirmed on-chain", await visible(page, "Only owner, confirmed on-chain", 30_000));
 
-  const agent = account();
+  const agent = account(), shop = account().address;
+  await as.fund(`0x${row.address}`);
+  const setLimits = async (each: string, day: string) => { await page.getByLabel("USDC each payment").fill(each); await page.getByLabel("USDC each day").fill(day); };
   await page.getByLabel("Agent name").fill("Trip planner");
   await page.getByLabel("Agent address").fill(human.key.address);
-  await press(page, "Review access");
+  await setLimits("50", "10");
+  await page.getByLabel("Recipient 1 name").fill("Hotel supplier");
+  await page.getByLabel("Recipient 1 address").fill(`0x${row.address}`);
+  await press(page, "Review policy");
+  check("mistakes are marked beside the field", await visible(page, "This must be at least the per-payment limit.") && await visible(page, "This belongs to this wallet."));
+  await shoot(page, "3-form");
+  await setLimits("5", "10");
+  await page.getByLabel("USDC each week (optional)").fill("25");
+  await page.getByLabel("Recipient 1 address").fill(shop);
+  await press(page, "Review policy");
   check("the owner's own key is refused as an agent", await visible(page, "An agent needs its own key."));
   await page.getByLabel("Agent address").fill(agent.address);
-  await press(page, "Review access");
-  check("the decoded transaction names the agent and the limit", await visible(page, new RegExp(`Let ${agent.address} make one kind of call: a transfer of 0 USDC to you`)));
-  await shoot(page, "3-review");
+  await press(page, "Add a contract");
+  await page.getByLabel("Contract 1 address").fill(account().address);
+  await page.getByLabel("Contract 1 methods").fill("claim(uint256)");
+  await press(page, "Review policy");
+  check("an address without a contract is refused", await visible(page, "This has no contract on Base Sepolia."));
+  await press(page, "Remove contract 1");
+  await press(page, "Review policy");
+  check("the review shows the rules read from the transaction", await visible(page, "Up to 5 USDC a payment, 10 USDC a day, 25 USDC a week") && await visible(page, shop) && await visible(page, new RegExp(`Let ${agent.address} spend within the rules shown here`)));
+  await shoot(page, "4-review");
   human.reject = true;
   await press(page, "Sign with Test Wallet");
   check("declining to sign changes nothing", await visible(page, "You declined the request") && (await h.db.query("SELECT FROM owner_actions WHERE signature IS NOT NULL")).rowCount === 0);
   human.reject = false;
   await press(page, "Sign with Test Wallet");
-  check("agent linked", await visible(page, "Has access", 30_000));
-  check("the page says the agent cannot pay anyone", await visible(page, "It cannot pay anyone."));
-  // Hold the page in its waiting state. Two endpoints every two seconds is about eight requests.
+  check("the policy is in force, with the full budget", await visible(page, "Can spend", 30_000) && await visible(page, "10 USDC of 10 left today"));
+
+  // The agent pays, tries too much, and pays without asking Wally.
+  const { rows: [{ wallet_id: walletId, agent_id: agentId }] } = await h.db.query("SELECT wallet_id, agent_id FROM delegations");
+  const spender = await as.agentClient(agentId, agent);
+  const pay = (amount: string, to = shop) => ({ type: "transfer", token: "USDC", to, amount });
+  await spender.submit(walletId, pay("4"));
+  await spender.submit(walletId, pay("8", account().address));
+  check("a payment and what is left appear by themselves", await visible(page, "6 USDC of 10 left today", 30_000) && await visible(page, /^Paid$/));
+  check("a refusal says why", await visible(page, "8 USDC is over the limit of 5 USDC per payment.") && await visible(page, "The policy does not approve that recipient."));
+  const roles = predictRoles(84532, `0x${row.address}`), data = encodePolicyCall(1, encodeTransfer(84532, "USDC", shop, 1_000_000n)), salt = checkSalt("direct");
+  await h.fork.send(attachAgentSignature(roles, data, salt, await agent.signTypedData(agentTypedData(84532, roles, data, salt))));
+  for (let i = 0; i < 60 && !(await h.db.query("SELECT FROM transactions WHERE source = 'direct'")).rowCount; i++) await page.waitForTimeout(250);
+  await page.reload();
+  check("a payment made without Wally shows up and counts", await visible(page, "The agent did this without asking Wally first.", 30_000) && await visible(page, "5 USDC of 10 left today", 30_000));
+  await page.getByText("Stop the agent without Wally").click();
+  check("shows what is needed to act without Wally", await visible(page, "Module to remove"));
+  await shoot(page, "5-policy");
+
+  // Hold the page in its waiting state. Six endpoints every three seconds is about twelve requests.
   const stopWaiting = await fakeReplies(page, "**/delegation", (body) => ({ ...body, ownerActions: [{ id: "act_x", kind: "revoke_agent", status: "submitted" }] }));
   await visible(page, "Removing access on Base Sepolia", 20_000);
   const start = requests.length;
   await page.waitForTimeout(6_000);
-  check("waiting polls steadily and does not flood the API", requests.length - start >= 4 && requests.length - start <= 12, `${requests.length - start} requests in 6 seconds`);
+  check("waiting polls steadily and does not flood the API", requests.length - start >= 5 && requests.length - start <= 18, `${requests.length - start} requests in 6 seconds`);
   stopWaiting();
-  await page.getByRole("button", { name: "Remove access" }).waitFor();
-  await page.getByText("Remove access without Wally").click();
-  check("shows what is needed to act without Wally", await visible(page, "Module to remove"));
-  await shoot(page, "4-linked");
 
+  // Changing a limit keeps what was spent.
+  await page.getByRole("button", { name: "Change policy" }).click();
+  check("the form starts from the current rules", await page.getByLabel("USDC each day").inputValue() === "10" && await page.getByLabel("Recipient 1 address").inputValue() === shop);
+  await setLimits("5", "7");
+  // A lying API: the same screen, but the transaction to sign allows far more.
+  const forged = async (change: (p: Parameters<typeof encodeInstallPolicy>[0]) => void) => {
+    const { rules } = (await as.as("GET", `/wallets/${walletId}/policies/2`)).body;
+    const p = { chainId: 84532, safe: `0x${row.address}` as Hex, agent: agent.address, version: 2, policy: compilePolicy(84532, rules), allowances: await readAllowances(h.chain, 84532, `0x${row.address}`),
+      removes: [{ kind: "policy" as const, agent: agent.address, roleNumber: 1 }], rolesDeployed: true, moduleEnabled: true };
+    change(p);
+    const { value, safeTxGas, baseGas, gasPrice, nonce, ...rest } = encodeInstallPolicy(p, 1n);
+    return { ...rest, value: `${value}`, safeTxGas: `${safeTxGas}`, baseGas: `${baseGas}`, gasPrice: `${gasPrice}`, nonce: `${nonce}` };
+  };
+  let lie: Awaited<ReturnType<typeof forged>> | null = null;
+  const stopLying = await fakeReplies(page, "**/prepare", (body) => ({ ...body, ...(lie && { safeTx: lie }) }));
+  await press(page, "Review policy");
+  check("the review says what was already spent still counts", await visible(page, "What was already spent still counts: 2 of 7 USDC is left today"));
+  const unsignable = () => page.getByRole("button", { name: /Sign with/ }).count().then((n) => n === 0);
+  lie = await forged((p) => { p.policy.tokens[0]!.limits.daily = 24_000_000n; });
+  await page.reload();
+  check("a transaction with other limits than shown is refused", await visible(page, "does not match what you asked for") && await unsignable());
+  lie = await forged((p) => { p.allowances = Object.fromEntries(Object.entries(p.allowances).map(([k, a]) => [k, { ...a, balance: a.maxRefill }])); });
+  await page.reload();
+  check("a transaction that forgets what was spent is refused", await visible(page, "it does not match this wallet's budgets") && await unsignable());
+  stopLying();
+  await page.reload();
+  await press(page, "Sign with Test Wallet");
+  check("the new version is in force and the old one is kept", await visible(page, "2 USDC of 7 left today", 30_000) && await visible(page, "Version history (2)"));
+  await page.getByText("Version history (2)").click();
+  check("the replaced version can be read", await visible(page, "Replaced"));
+
+  await press(page, "Switch off spending");
+  await visible(page, "Review switching off spending");
+  check("the page says what is not stopped yet", await visible(page, "the agent could still pay on its own, within its limits"));
   // The signature must come from the owner, even if the browser is signed in.
-  await press(page, "Remove access");
-  await visible(page, "Review the removal");
   const real = human.key;
   human.key = account();
   await press(page, "Sign with Test Wallet");
   check("another account in the wallet app is refused", await visible(page, "using a different account"));
   human.key = real;
   await page.reload();
-  check("a request survives a reload", await visible(page, "Review the removal"));
-  await shoot(page, "5-removal");
+  check("a request survives a reload", await visible(page, "Review switching off spending"));
   await press(page, "Sign with Test Wallet");
-  check("access removed", await visible(page, "Agent access removed", 30_000) && await visible(page, "Link an agent by its public address"));
+  check("spending is switched off", await visible(page, "This agent cannot spend.", 30_000));
+  await press(page, "Remove agent");
+  check("a switched-off agent is removed without another signature", await visible(page, "Choose an agent and what it may spend", 30_000));
   check("only the expected wallet requests were made", human.asked.every((m) => ["eth_requestAccounts", "eth_chainId", "personal_sign", "eth_signTypedData_v4"].includes(m)), [...new Set(human.asked)]);
 
   // A lying API: the transaction to sign secretly makes someone else an owner.
-  await page.getByRole("combobox", { name: "Agent" }).selectOption({ label: "Trip planner" });
+  await page.getByRole("combobox", { name: "Which agent" }).selectOption({ label: "Trip planner" });
+  await setLimits("5", "7");
+  await page.getByLabel("Recipient 1 address").fill(shop);
   const stopTampering = await fakeReplies(page, "**/prepare", (body) => ({
     ...body, safeTx: { ...body.safeTx as object, to: `0x${row.address}`, operation: 0, data: `0x0d582f13${"0".repeat(24)}${agent.address.slice(2)}${"0".repeat(63)}1` },
   }));
-  await press(page, "Review access");
-  check("a tampered transaction is refused, with nothing to sign", await visible(page, "Refusing to describe this transaction") && await page.getByRole("button", { name: /Sign with/ }).count() === 0);
+  await press(page, "Review policy");
+  check("a tampered transaction is refused, with nothing to sign", await visible(page, "Refusing to describe this transaction") && await unsignable());
   stopTampering();
   await press(page, "Cancel");
-  await visible(page, "Link an agent by its public address");
+  await visible(page, "Choose an agent and what it may spend");
+  await as.publish(walletId, agentId, { tokens: [{ token: "USDC", perPayment: "5", daily: "10", weekly: null, monthly: null }, { token: "EURC", perPayment: "20", daily: "40", weekly: "100", monthly: "300" }], recipients: [{ address: shop, label: "Hotel supplier" }], contracts: [], expiresAt: new Date(Date.now() + 9 * 86_400_000).toISOString() });
 
   // A lying API: another address in place of the wallet's.
   const stopSwapping = await fakeReplies(page, "**/wallets?limit=100", (body) => ({ ...body, data: (body.data as object[]).map((w) => ({ ...w, address: agent.address })) }));
@@ -172,13 +241,18 @@ try {
   await phone.page.goto(`${URL}/app`);
   await press(phone.page, "Test Wallet");
   await visible(phone.page, "Only owner, confirmed on-chain");
+  await visible(phone.page, "of 40 left today");
   check("fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shoot(phone.page, "6-phone");
+  await press(phone.page, "Change policy");
+  check("the form fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shoot(phone.page, "7-phone-form");
   await phone.page.getByRole("button", { name: "Sign out" }).click();
   check("signed out", await visible(phone.page, "Sign in with your wallet app"));
 } catch (error) {
   failures++;
   console.error(error);
+  for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await shoot(p, `failed-${i}`);
 } finally {
   await Promise.all(browser.contexts().flatMap((c) => c.pages()).map((p) => p.unrouteAll({ behavior: "ignoreErrors" })));
   await browser.close();

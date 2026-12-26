@@ -109,7 +109,11 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
       },
       async agent(signer: Account = account()) {
         const { body } = await as("POST", "/agents", { slug: `agent-${randomBytes(4).toString("hex")}`, name: "Test agent", signerAddress: signer.address });
-        const { body: key } = await as("POST", `/agents/${body.id}/api-keys`, { name: "test" });
+        return this.agentClient(body.id, signer);
+      },
+      /** Acts as an agent that is already registered. */
+      async agentClient(id: string, signer: Account) {
+        const { body: key } = await as("POST", `/agents/${id}/api-keys`, { name: "test" });
         const call2 = (method: string, path: string, json?: unknown) => call(method, path, { json, headers: { authorization: `Bearer ${key.secret}`, origin: "" } });
         /** Asks, signs and submits, as an agent that uses the API does. */
         const request = (walletId: string, json: object, key2 = randomBytes(8).toString("hex")) =>
@@ -120,7 +124,7 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
           if (asked.body.status !== "awaiting_signature") return asked;
           return call2("POST", `/transactions/${asked.body.id}/signature`, { signature: await signPayload(asked.body.typedData) });
         };
-        return { request, signPayload, submit, id: body.id as string, signer, keyId: key.id as string, secret: key.secret as string, as: call2 };
+        return { request, signPayload, submit, id, signer, keyId: key.id as string, secret: key.secret as string, as: call2 };
       },
       async sign(actionId: string, signer: Account = owner) {
         const prepared = await as("POST", `/owner-actions/${actionId}/prepare`);

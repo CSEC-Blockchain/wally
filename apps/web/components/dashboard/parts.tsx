@@ -14,13 +14,13 @@ export function Button({ quiet, danger, className = "", ...props }: React.Compon
   return <button type="button" {...props} className={`${button.button} ${quiet ? button.quiet : button.primary} ${button.sm} ${styles.button} ${danger ? styles.danger : ""} ${quiet ? styles.quiet : ""} ${className}`} />;
 }
 
-export function Field({ label, hint, ...props }: React.ComponentProps<"input"> & { label: string; hint?: string }) {
+export function Field({ label, hint, error, ...props }: React.ComponentProps<"input"> & { label: string; hint?: string; error?: string }) {
   const id = useId();
   return (
     <div className={styles.field}>
       <label htmlFor={id}>{label}</label>
-      <input id={id} {...props} aria-describedby={hint ? `${id}-hint` : undefined} />
-      {hint && <p id={`${id}-hint`}>{hint}</p>}
+      <input id={id} {...props} aria-invalid={error ? true : undefined} aria-describedby={hint || error ? `${id}-hint` : undefined} />
+      {(hint || error) && <p id={`${id}-hint`} className={error ? styles.error : undefined}>{error ? `This ${error}.` : hint}</p>}
     </div>
   );
 }

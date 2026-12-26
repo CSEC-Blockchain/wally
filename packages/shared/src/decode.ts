@@ -116,7 +116,7 @@ export function describeSafeTx(tx: SafeTx, wallet: WalletContext): SafeTxDescrip
       if (!same(rebuilt)) throw new UnsafeTransactionError("it does not match this wallet's budgets, or it does more than set a policy");
       return {
         kind: "policy", agent: added.agent, version: added.roleNumber, policy, budgets: planBudgets(policy, allowances), removes, installsRoles: !moduleEnabled,
-        steps: [...setupSteps, `Let ${added.agent} spend within the rules below, and nothing else`, `End that access automatically at ${new Date(policy.expiresAt * 1000).toUTCString()}`],
+        steps: [...setupSteps, `Let ${added.agent} spend within the rules shown here, and nothing else`, `End that access automatically at ${new Date(policy.expiresAt * 1000).toUTCString()}`],
       };
     }
 
