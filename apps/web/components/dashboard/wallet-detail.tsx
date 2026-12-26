@@ -1,18 +1,19 @@
 "use client";
 
-import { linkRoleKey, predictRoles, predictSafe, readSafe, readUsdcBalance, safeProblems, safeSaltNonce } from "@wally/shared";
+import { compilePolicy, predictRoles, predictSafe, readSafe, readTokenBalance, roleKey, safeProblems, safeSaltNonce } from "@wally/shared";
 import { useCallback, useEffect, useState } from "react";
 import { type PublicClient, formatUnits, isAddressEqual } from "viem";
 import { BrandIcon } from "@/components/brand-icon";
-import { type Agent, type DelegationState, type OwnerAction, type User, type Wallet, type WalletEvent, api } from "@/lib/api";
+import { type Agent, type DelegationState, type LivePolicy, type OwnerAction, type Policy, type Transaction, type User, type Wallet, type WalletEvent, ApiError, api } from "@/lib/api";
 import { type BrowserWallet, chain, explain } from "@/lib/browser-wallet";
-import { LinkAgent } from "./link-agent";
 import { AddressLine, Button, ExplorerLink, Message, Pill, Status, useAction, useNewest, when } from "./parts";
+import { PolicyForm } from "./policy-form";
+import { Budgets, Payments, Rules, Versions } from "./policy-view";
 import { ReviewAction } from "./review-action";
 import styles from "./dashboard.module.css";
 
 type Props = { wallet: Wallet; user: User; agents: Agent[]; app: BrowserWallet | null; apps: BrowserWallet[]; onChoose: (wallet: BrowserWallet) => void; onChanged: () => Promise<void> };
-type ChainView = { balance: string; verified: boolean | null; at: Date };
+type ChainView = { usdc: string; eurc: string; verified: boolean | null; at: Date };
 
 const failures: Record<string, string> = {
   relay_unavailable: "Wally could not reach the network or ran out of test ETH for gas. You can try again.",
@@ -20,6 +21,7 @@ const failures: Record<string, string> = {
   simulation_reverted: "The network would have rejected the transaction, so it was not sent. You can try again.",
   verification_failed: "The result on-chain was not what was expected. Check the agent's access below and remove it if you did not intend it.",
 };
+const progress: Record<OwnerAction["kind"], string> = { link_agent: "Linking the agent", install_policy: "Publishing the policy", revoke_agent: "Removing access", disable_policy: "Switching off spending" };
 const reasons: Record<string, string> = {
   expired: "Access has ended. The time limit was enforced on-chain.", no_membership: "The network says this agent has no access.",
   module_disabled: "This wallet's permission contract is switched off.", roles_not_deployed: "This wallet has no permission contract.",
@@ -38,7 +40,10 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
   const [delegation, setDelegation] = useState<DelegationState | null>(null);
   const [events, setEvents] = useState<WalletEvent[]>([]);
   const [error, setError] = useState("");
-  const [replacing, setReplacing] = useState(false);
+  const [policy, setPolicy] = useState<LivePolicy | null>(null);
+  const [policies, setPolicies] = useState<Policy[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [editing, setEditing] = useState(false);
   const deployed = wallet.status === "deployed";
   const trusted = addressesMatch(wallet, user);
 
@@ -48,30 +53,38 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
     // Read straight from the network in this browser, not through Wally's API.
     const own = (async () => {
       const client = chain as PublicClient;
-      const [balance, state] = await Promise.all([readUsdcBalance(client, wallet.chainId, wallet.address), readSafe(client, wallet.address)]);
+      const [usdc, eurc, state] = await Promise.all([readTokenBalance(client, wallet.chainId, "USDC", wallet.address), readTokenBalance(client, wallet.chainId, "EURC", wallet.address), readSafe(client, wallet.address)]);
       if (!isNewest("chain")) return;
-      setView({ balance: formatUnits(balance, 6), verified: state.deployed ? safeProblems(wallet.chainId, wallet.address, user.address, state).length === 0 : null, at: new Date() });
+      setView({ usdc: formatUnits(usdc, 6), eurc: formatUnits(eurc, 6), verified: state.deployed ? safeProblems(wallet.chainId, wallet.address, user.address, state).length === 0 : null, at: new Date() });
       setChainError(false);
     })().catch(() => { if (isNewest("chain")) setChainError(true); });
     const fromApi = Promise.all([
-      deployed ? api<DelegationState>("GET", `/wallets/${wallet.id}/delegation`).then((d) => { if (isNewest("delegation")) setDelegation(d); }) : null,
+      // Shown together, so that a new version never appears beside the old one's rules.
+      deployed ? Promise.all([
+        api<DelegationState>("GET", `/wallets/${wallet.id}/delegation`), api<{ data: Policy[] }>("GET", `/wallets/${wallet.id}/policies`),
+        api<LivePolicy>("GET", `/wallets/${wallet.id}/policy`).catch((e) => { if (e instanceof ApiError && e.status === 404) return null; throw e; }),
+      ]).then(([d, all, live]) => { if (isNewest("delegation")) { setDelegation(d); setPolicies(all.data); setPolicy(live); } }) : null,
+      deployed ? api<{ data: Transaction[] }>("GET", `/wallets/${wallet.id}/transactions`).then((t) => { if (isNewest("transactions")) setTransactions(t.data); }) : null,
       api<{ data: WalletEvent[] }>("GET", `/wallets/${wallet.id}/events`).then((e) => { if (isNewest("events")) setEvents(e.data); }),
     ]).then(() => { if (isNewest("error")) setError(""); }, (e) => { if (isNewest("error")) setError(explain(e)); });
     await Promise.all([own, fromApi]);
   }, [wallet.id, wallet.address, wallet.chainId, user.address, deployed, newest]);
 
   const inFlight = delegation?.ownerActions.find((a) => a.status === "queued" || a.status === "submitted") ?? null;
-  const waiting = inFlight !== null; // a boolean, because each load creates a new object and would restart the timer at once
+  const waiting = inFlight !== null || transactions.some((t) => t.status === "queued" || t.status === "submitted"); // a boolean, because each load creates a new object and would restart the timer at once
   useEffect(() => {
     const first = setTimeout(load, 0);
-    const timer = setInterval(load, waiting ? 2_000 : 15_000);
+    const timer = setInterval(load, waiting ? 3_000 : 15_000);
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [load, waiting]);
 
   const refresh = async () => { await Promise.all([load(), onChanged()]); };
   const toSign = delegation?.ownerActions.find((a) => a.status === "awaiting_signature") ?? null;
   const current = delegation?.current ?? null;
-  const lastFailure = delegation && !current && !delegation.pending && delegation.history[0]?.status === "failed" ? delegation.history[0] : null;
+  const pendingPolicy = policies.find((p) => p.status === "awaiting_signature") ?? null;
+  const removing = [toSign, inFlight].some((a) => a?.kind === "revoke_agent" || a?.kind === "disable_policy");
+  const ask = (path: "policy/disable" | "delegation/revoke") => run(async () => { await api<OwnerAction>("POST", `/wallets/${wallet.id}/${path}`); await refresh(); });
+  const lastFailure = delegation && !delegation.pending && delegation.history[0]?.status === "failed" ? delegation.history[0] : null;
 
   if (!trusted) {
     return <section className={styles.card}><h2>{wallet.name}</h2><Message text="This wallet's address does not match its owner. Do not send money to it, and contact the people who run this site." /></section>;
@@ -81,7 +94,8 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
     <div className={styles.detail}>
       <section className={styles.card} aria-labelledby="wallet-name">
         <div className={styles.head}><h2 id="wallet-name">{wallet.name}</h2><Status wallet={wallet} /></div>
-        <p className={`${styles.balance} num`}><BrandIcon name="usdc" size={26} />{view ? view.balance : "…"} <span>USDC</span></p>
+        <p className={`${styles.balance} num`}><BrandIcon name="usdc" size={26} />{view ? view.usdc : "…"} <span>USDC</span></p>
+        <p className={`${styles.second} num`}>{view ? view.eurc : "…"} <span>EURC</span></p>
         <p className={styles.muted} role="status">
           {chainError ? "Your browser could not read Base Sepolia just now. The figures here may be old."
             : view ? `Read from Base Sepolia by your browser at ${view.at.toLocaleTimeString()}.` : "Reading Base Sepolia…"}
@@ -107,48 +121,61 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
 
       {deployed && (
         <section className={styles.card} aria-labelledby="agent-heading">
-          <h2 id="agent-heading">Agent access</h2>
+          <h2 id="agent-heading">Agent spending</h2>
           {!delegation ? <p className={styles.muted} role="status">Loading…</p> : (
             <>
               {current && (
                 <>
                   <div className={styles.head}>
                     <h3>{current.agentName}</h3>
-                    {current.onChain.authorized ? <Pill tone="green">Has access</Pill> : <Pill tone="amber">No access</Pill>}
+                    {current.onChain.authorized ? <Pill tone="green">{current.kind === "policy" ? "Can spend" : "Linked only"}</Pill> : <Pill tone="amber">{current.status === "disabled" ? "Switched off" : "No access"}</Pill>}
                   </div>
-                  <p>{current.onChain.authorized
-                    ? "This agent can prove it is linked by sending you 0 USDC. It cannot pay anyone. Spending limits come next."
-                    : reasons[current.onChain.reason ?? ""] ?? "The network does not currently accept this agent."}</p>
-                  <dl className={styles.facts}>
-                    <div><dt>Agent address</dt><dd><AddressLine address={current.agentAddress} label="agent address" /></dd></div>
-                    <div><dt>Access ends</dt><dd>{when(current.expiresAt)}</dd></div>
-                  </dl>
+                  {current.status === "disabled" ? <p>This agent cannot spend. Its rules are kept, so you can turn it on again.</p>
+                    : !current.onChain.authorized ? <p>{reasons[current.onChain.reason ?? ""] ?? "The network does not currently accept this agent."}</p>
+                    : current.kind === "link" && <p>This agent is linked but cannot pay anyone. Set a spending policy to let it spend.</p>}
+                  {policy?.changedOutsideWally && <Message text="This wallet's rules were changed outside Wally, so what you see here may be wrong. Wally has stopped sending this agent's payments. Publish a new policy, or remove the agent." />}
+                  {policy && current.status === "active" && <Budgets policy={policy} />}
+                  {policy ? <Rules policy={compilePolicy(wallet.chainId, policy.rules)} rules={policy.rules} chainId={wallet.chainId} />
+                    : <dl className={styles.facts}><div><dt>Access ends</dt><dd>{when(current.expiresAt)}</dd></div></dl>}
+                  <dl className={styles.facts}><div><dt>Agent address</dt><dd><AddressLine address={current.agentAddress} label="agent address" /></dd></div></dl>
                 </>
               )}
-              {lastFailure && <Message text={failures[lastFailure.failureCode ?? ""] ?? "The last link failed. You can try again."} />}
-              {inFlight && <p className={styles.step} role="status">{inFlight.kind === "link_agent" ? "Linking the agent" : "Removing access"} on Base Sepolia. This usually takes a few seconds.</p>}
-              {!inFlight && toSign && <ReviewAction key={toSign.id} action={toSign} wallet={wallet} user={user} agents={agents} app={app} apps={apps} onChoose={onChoose} onChanged={refresh} />}
-              {!inFlight && !toSign && (current && !replacing ? (
+              {lastFailure && <Message text={failures[lastFailure.failureCode ?? ""] ?? "The last change failed. You can try again."} />}
+              {inFlight && <p className={styles.step} role="status">{progress[inFlight.kind]} on Base Sepolia. This usually takes a few seconds.</p>}
+              {removing && <p className={styles.note}>Wally has stopped sending this agent&apos;s payments. Until this is confirmed on Base Sepolia, the agent could still pay on its own, within its limits.</p>}
+              {!inFlight && toSign && (toSign.kind !== "install_policy" || pendingPolicy) && (
+                <ReviewAction key={toSign.id + toSign.failureCode} action={toSign} policy={pendingPolicy} wallet={wallet} user={user} agents={agents} app={app} apps={apps} onChoose={onChoose} onChanged={refresh} />
+              )}
+              {!inFlight && !toSign && (current && !editing ? (
                 <div className={styles.actions}>
-                  <Button danger disabled={busy} onClick={() => run(async () => { await api<OwnerAction>("POST", `/wallets/${wallet.id}/delegation/revoke`); await refresh(); })}>Remove access</Button>
-                  <Button quiet onClick={() => setReplacing(true)}>Renew or replace</Button>
+                  <Button onClick={() => setEditing(true)}>{current.status === "disabled" ? "Turn on again" : current.kind === "link" ? "Set a spending policy" : "Change policy"}</Button>
+                  {current.kind === "policy" && current.status === "active" && <Button quiet disabled={busy} onClick={() => ask("policy/disable")}>Switch off spending</Button>}
+                  <Button danger disabled={busy} onClick={() => ask("delegation/revoke")}>Remove agent</Button>
                 </div>
               ) : (
-                <LinkAgent wallet={wallet} agents={agents} replaces={current?.agentName ?? null} onCancel={current ? () => setReplacing(false) : undefined} onLinked={async () => { setReplacing(false); await refresh(); }} />
+                <PolicyForm wallet={wallet} agents={agents} from={policy} agentId={current?.agentId ?? null} onCancel={current ? () => setEditing(false) : undefined} onCreated={async () => { await refresh(); setEditing(false); }} />
               ))}
-              {current && (
+              {policies.length > 0 && <Versions policies={policies} chainId={wallet.chainId} />}
+              {current && current.status !== "disabled" && (
                 <details className={styles.more}>
-                  <summary>Remove access without Wally</summary>
+                  <summary>Stop the agent without Wally</summary>
                   <p>You own this wallet, so you do not need Wally to stop the agent. In any app that works with Safe wallets, open the wallet and remove its module. That cuts off every agent at once.</p>
                   <dl className={styles.facts}>
                     <div><dt>Wallet</dt><dd><AddressLine address={wallet.address} label="wallet" /></dd></div>
                     <div><dt>Module to remove</dt><dd><AddressLine address={wallet.rolesAddress} label="module" /></dd></div>
-                    <div><dt>Role key</dt><dd><code className={styles.wrapCode}>{linkRoleKey(current.roleNumber)}</code></dd></div>
+                    <div><dt>Role key</dt><dd><code className={styles.wrapCode}>{roleKey(current.kind, current.roleNumber)}</code></dd></div>
                   </dl>
                 </details>
               )}
             </>
           )}
+        </section>
+      )}
+
+      {deployed && policies.length > 0 && (
+        <section className={styles.card} aria-labelledby="payments-heading">
+          <h2 id="payments-heading">Payments</h2>
+          <Payments transactions={transactions} names={policies.flatMap((p) => [...p.rules.recipients, ...p.rules.contracts])} />
         </section>
       )}
 
@@ -167,6 +194,10 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
 const eventNames: Record<string, string> = {
   "wallet.created": "Wallet created", "wallet.deployment_requested": "Deployment requested", "wallet.deployed": "Wallet deployed", "wallet.deploy_failed": "Deployment failed",
   "wallet.onchain_problem": "Unexpected change found on-chain", "wallet.onchain_problem_cleared": "On-chain setup back to normal",
+  "policy.created": "Policy drafted", "policy.active": "Policy in force", "policy.failed": "Policy change failed", "policy.budget_changed": "Policy change stopped because the agent had just paid",
+  "policy.disable_requested": "Switching off requested", "policy.disabled": "Spending switched off", "policy.disable_failed": "Switching off failed",
+  "transaction.allowed": "Payment allowed", "transaction.rejected": "Payment rejected", "transaction.signed": "Agent signed a payment", "transaction.confirmed": "Payment confirmed", "transaction.failed": "Payment failed",
+  "transaction.direct": "Payment made without asking Wally", "wallet.rules_changed_outside": "Rules changed outside Wally",
   "delegation.requested": "Agent link requested", "delegation.active": "Agent linked", "delegation.failed": "Agent link failed",
   "delegation.revocation_requested": "Removal requested", "delegation.revoked": "Agent access removed", "delegation.revocation_failed": "Removal failed",
   "delegation.check_signed": "Agent started an access check", "delegation.check_confirmed": "Agent proved its access", "delegation.check_failed": "Agent access check failed",

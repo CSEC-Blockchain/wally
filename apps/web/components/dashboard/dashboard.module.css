@@ -33,7 +33,29 @@
 .page p.balance { font-size: 38px; font-weight: 500; line-height: 1.2; }
 .balance span { color: var(--ink-3); font-size: 18px; letter-spacing: -0.01em; }
 
+.page p.second { margin-top: 2px; font-size: 20px; font-weight: 500; letter-spacing: -0.02em; }
+.second span { color: var(--ink-3); font-size: 15px; font-weight: 400; }
+
+.budgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 18px 24px; }
+.budgets strong { font-weight: 500; }
+.budgets .bar2 { margin: 8px 0 6px; }
+.bar2 { display: flex; height: 6px; overflow: hidden; border-radius: 99px; background: var(--line); }
+.bar2 i { background: var(--green); }
+.bar2 .held { background: #9dbba7; }
+.parties { display: grid; gap: 10px; }
+.parties li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.parties strong, .payments strong { font-weight: 500; }
+.versions li, .payments li { padding: 12px 0; border-top: 1px solid var(--line); }
+.versions summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: 100%; }
+.versions summary time { margin-left: auto; color: var(--ink-3); font-size: 14px; font-weight: 400; }
+.versions details > dl { margin-top: 12px; }
+.payments li > * + * { margin-top: 4px; }
+.payments li:first-child { border-top: 0; }
+.payments .muted { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.payments code { overflow-wrap: anywhere; }
+
 .facts { display: grid; border-top: 1px solid var(--line); }
+.facts + .facts { margin-top: 0; border-top: 0; }
 .facts > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 .facts dt { color: var(--ink-3); }
 .facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
@@ -70,7 +92,23 @@
 .field input::placeholder { color: var(--ink-3); }
 .page .field p { margin-top: 6px; color: var(--ink-3); font-size: 14px; }
 .card form { display: grid; gap: 16px; }
-.form { max-width: 460px; }
+.policyForm fieldset { display: grid; gap: 14px; min-width: 0; padding: 20px 0 0; border: 0; border-top: 1px solid var(--line); }
+.policyForm legend { float: left; padding: 0; font-size: 17px; font-weight: 500; }
+.page .policyForm fieldset > p { max-width: 62ch; color: var(--ink-2); font-size: 14.5px; }
+.policyForm fieldset > button { justify-self: start; }
+.policyForm fieldset > .field { max-width: 460px; }
+.token { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 28px; font-weight: 500; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--green); }
+.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.rows { display: grid; gap: 14px; }
+.rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 12px; align-items: start; }
+.rows li > button { margin-top: 30px; }
+.rows li > div:nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+.field textarea { display: block; width: 100%; padding: 10px 14px; border: 1px solid #868f88; border-radius: 12px; background: var(--surface); color: var(--ink); font: 15px/1.5 var(--mono); resize: vertical; }
+.field textarea:focus-visible { outline: 2px solid var(--green-mid); outline-offset: 1px; border-radius: 12px; }
+.field [aria-invalid] { border-color: var(--red); }
+.page .field p.error { color: var(--red); }
 
 .apps { display: grid; gap: 8px; }
 .apps button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 500; cursor: pointer; }
@@ -92,6 +130,9 @@
   .main { width: calc(100% - 32px); padding-top: 24px; }
 }
 @media (max-width: 600px) {
+  .rows li { grid-template-columns: minmax(0, 1fr); padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .rows li > button { justify-self: start; margin-top: 0; }
+  .rows li > div:nth-child(3) { grid-row: auto; }
   .bar { flex-wrap: wrap; gap: 8px 14px; padding: 12px 16px; }
   .card { padding: 20px; }
   .facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }

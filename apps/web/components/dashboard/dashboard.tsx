@@ -143,7 +143,7 @@ function CreateWallet({ first, onCreated, onCancel }: { first: boolean; onCreate
   return (
     <section className={`${styles.card} ${first ? styles.narrow : ""}`}>
       <h2>{first ? "Create your first wallet" : "New wallet"}</h2>
-      <p>You will be its only owner. You can link an agent afterwards, with limited access that you can remove.</p>
+      <p>You will be its only owner. Afterwards you can let an agent spend from it, within limits you set and can remove.</p>
       <form onSubmit={(e) => {
         e.preventDefault();
         const name = String(new FormData(e.currentTarget).get("name"));
