@@ -58,9 +58,10 @@ async function faultyRpc(target: string) {
   return { state, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
 
-export async function startHarness() {
-  const [database, fork] = await Promise.all([freshDatabase(), startFork()]);
-  const rpc = await faultyRpc(fork.url);
+/** `live` runs the same code against the real network, with a funded relayer and no fault injection. */
+export async function startHarness(live?: { url: string; relayer: Account }) {
+  const [database, fork] = await Promise.all([freshDatabase(), live ? (live as unknown as Awaited<ReturnType<typeof startFork>>) : startFork()]);
+  const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[] }, url: live.url, stop() {} } : await faultyRpc(fork.url);
   const config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
   const chain = createChain(config);
   const { db } = database;
@@ -72,6 +73,7 @@ export async function startHarness() {
   /** Runs jobs until none are left, ignoring retry delays. */
   async function settle(worker = newWorker()) {
     for (let i = 0; i < 200; i++) {
+      if (live) await new Promise((r) => setTimeout(r, 700));
       await db.query("UPDATE jobs SET run_at = now()");
       if (!(await worker.runOne())) return;
     }
@@ -137,7 +139,7 @@ export async function startHarness() {
 
   return {
     db, ownerDb: database.owner, fork, rpc: rpc.state, rpcUrl: rpc.url, chain: chain as PublicClient, app, call, siwe, signIn, settle, newWorker, config,
-    async stop() { rpc.stop(); fork.stop(); await database.drop(); },
+    async stop() { rpc.stop(); if (!live) fork.stop(); await database.drop(); },
   };
 }
 export type Harness = Awaited<ReturnType<typeof startHarness>>;
