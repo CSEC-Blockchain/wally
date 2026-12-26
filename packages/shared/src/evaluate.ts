@@ -68,7 +68,7 @@ export function evaluate(f: EvaluationFacts, request: TransactionRequest): Decis
     if (f.access === "ending") no("access_ending", "The owner is removing this agent's access.");
     if (f.access === "changed") no("rules_changed", "This wallet's rules were changed outside Wally. The owner needs to publish a new policy.");
     checkRules(f, f.policy, request, no);
-  } else no("no_policy", "This agent has no spending policy in force.");
+  } else if (f.walletReady) no("no_policy", "This agent has no spending policy in force.");
 
   const has = (codes: ReasonCode[]) => reasons.some((r) => codes.includes(r.code));
   const outcome = has(PERMISSION) ? "INSUFFICIENT_PERMISSION" : has(["policy_expired"]) ? "POLICY_EXPIRED" : reasons.length ? "REJECTED" : "ALLOWED";

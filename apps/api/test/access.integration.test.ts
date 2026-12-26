@@ -56,6 +56,8 @@ describe("who may do what", () => {
     ["GET", "/agents"], ["POST", "/agents"], ["GET", "/agents/ID"], ["POST", "/agents/ID/disable"], ["POST", "/agents/ID/api-keys"], ["DELETE", "/api-keys/ID"],
     ["GET", "/owner-actions/ID"], ["POST", "/owner-actions/ID/prepare"], ["POST", "/owner-actions/ID/signature"], ["POST", "/owner-actions/ID/cancel"],
     ["GET", "/delegation-checks/ID"], ["POST", "/delegation-checks/ID/signature"],
+    ["POST", "/wallets/ID/policies"], ["GET", "/wallets/ID/policies"], ["GET", "/wallets/ID/policies/1"], ["GET", "/wallets/ID/policy"], ["POST", "/wallets/ID/policy/disable"],
+    ["POST", "/wallets/ID/transactions/evaluate"], ["POST", "/wallets/ID/transactions"], ["GET", "/wallets/ID/transactions"], ["GET", "/transactions/ID"], ["POST", "/transactions/ID/signature"],
   ];
   test.each(routes)("%s %s needs a caller", async (method, path) => {
     const url = path.replace("ID", "wal_000000000000000000000000");

@@ -11,6 +11,8 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import * as delegations from "./delegations";
 import { ApiError, notFound } from "./errors";
+import * as policies from "./policies";
+import * as transactions from "./transactions";
 import * as wallets from "./wallets";
 
 export type Env = { Variables: { db: Db; chain: PublicClient; config: Config; requestId: string; caller: User | Agent } };
@@ -18,6 +20,17 @@ type Deps = { db: Db; chain: PublicClient; config: Config; clientIp: (c: Context
 
 const hexOf = (bytes: number) => z.custom<Hex>((v) => isHex(v) && v.length === 2 + bytes * 2, `must be ${bytes} bytes of hex`);
 const evmAddress = z.string().refine((v) => isAddress(v, { strict: false }), "must be an address").transform((v) => getAddress(v));
+/** Loose on purpose: a request that breaks the rules should be answered with the rule it breaks, not a format error. */
+const transactionRequest = z.strictObject({
+  type: z.string().min(1).max(40), token: z.string().max(60).optional(), to: z.string().max(60).optional(), amount: z.string().max(80).optional(),
+  data: z.string().max(8194).regex(/^0x([0-9a-fA-F]{2})*$/, "must be hex").optional(),
+});
+const idempotencyKey = (c: Context<Env>) => {
+  const key = c.req.header("idempotency-key");
+  if (!key || !/^[\w-]{8,100}$/.test(key)) throw new ApiError(400, "idempotency_key_required", "Send an Idempotency-Key header of 8 to 100 letters, digits, hyphens or underscores.");
+  return key;
+};
+const page = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(40).optional() });
 const name = z.string().trim().min(1).max(60);
 
 async function body<T extends z.ZodType>(c: Context<Env>, schema: T): Promise<z.output<T>> {
@@ -76,7 +89,7 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
   v1.use(async (c, next) => {
     const who = c.var.caller.kind === "user" ? c.var.caller.userId : c.var.caller.agentId;
     limit(`all:${who}`, 300);
-    if (c.req.method !== "GET") limit(`write:${who}`, 40);
+    if (c.req.method !== "GET") limit(`write:${who}`, c.var.caller.kind === "agent" ? 120 : 40); // a payment takes an agent two writes
     await next();
   });
 
@@ -98,14 +111,13 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
 
   v1.post("/wallets", async (c) => {
     const user = requireUser(c);
-    const key = c.req.header("idempotency-key");
-    if (!key || !/^[\w-]{8,100}$/.test(key)) throw new ApiError(400, "idempotency_key_required", "Send an Idempotency-Key header of 8 to 100 letters, digits, hyphens or underscores.");
+    const key = idempotencyKey(c);
     const input = await body(c, z.strictObject({ name, chainId: z.int().optional() }));
     const { wallet, created } = await wallets.createWallet(db, chain, config.CHAIN_ID, user, key, input);
     return c.json(wallet, created ? 201 : 200);
   });
   v1.get("/wallets", async (c) => {
-    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(40).optional() }), c.req.query());
+    const q = parse(page, c.req.query());
     return c.json(await wallets.listWallets(db, requireUser(c), q.limit, q.cursor));
   });
   v1.get("/wallets/:id", async (c) => c.json(wallets.walletView(await wallets.findWallet(db, c.var.caller, id(c)))));
@@ -129,6 +141,30 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
   v1.post("/delegation-checks/:id/signature", async (c) => {
     const agent = requireAgent(c);
     return c.json(await delegations.signCheck(db, chain, agent, id(c), (await body(c, z.strictObject({ signature: hexOf(65) }))).signature), 202);
+  });
+
+  v1.post("/wallets/:id/policies", async (c) => {
+    const user = requireUser(c);
+    const input = await body(c, z.strictObject({ agentId: z.string().max(40), policy: z.unknown() }));
+    return c.json(await policies.createPolicy(db, chain, user, id(c), input), 201);
+  });
+  v1.get("/wallets/:id/policies", async (c) => c.json(await policies.listPolicies(db, requireUser(c), id(c))));
+  v1.get("/wallets/:id/policies/:version", async (c) => c.json(await policies.getPolicyVersion(db, requireUser(c), id(c), parse(z.coerce.number().int().min(1).max(2 ** 31 - 1), c.req.param("version")))));
+  v1.get("/wallets/:id/policy", async (c) => c.json(await policies.getPolicy(db, chain, c.var.caller, id(c))));
+  v1.post("/wallets/:id/policy/disable", async (c) => c.json(await policies.disablePolicy(db, requireUser(c), id(c)), 201));
+
+  v1.post("/wallets/:id/transactions/evaluate", async (c) => c.json(await transactions.evaluateTransaction(db, chain, c.var.caller, id(c), await body(c, transactionRequest))));
+  v1.post("/wallets/:id/transactions", async (c) => {
+    const agent = requireAgent(c);
+    const { created, body: result } = await transactions.createTransaction(db, chain, agent, id(c), idempotencyKey(c), await body(c, transactionRequest));
+    return c.json(result, created ? 201 : 200);
+  });
+  v1.get("/wallets/:id/transactions", async (c) => { const q = parse(page, c.req.query()); return c.json(await transactions.listTransactions(db, c.var.caller, id(c), q.limit, q.cursor)); });
+  v1.get("/transactions/:id", async (c) => c.json(await transactions.getTransaction(db, c.var.caller, id(c))));
+  v1.post("/transactions/:id/signature", async (c) => {
+    const agent = requireAgent(c);
+    limit(`pay:${agent.agentId}`, 120, 3600); // each one costs the relayer gas
+    return c.json(await transactions.signTransaction(db, agent, id(c), (await body(c, z.strictObject({ signature: hexOf(65) }))).signature), 202);
   });
 
   v1.get("/owner-actions/:id", async (c) => c.json(await delegations.getOwnerAction(db, requireUser(c), id(c))));

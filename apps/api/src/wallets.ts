@@ -11,9 +11,9 @@ export const MAX_WALLETS_PER_PROJECT = 10;
 export type WalletRow = Record<string, any>;
 export type Caller = User | Agent;
 
-const DELEGATION_JSON = `(SELECT json_build_object('id', d.id, 'agentId', d.agent_id, 'status', d.status, 'expiresAt', d.expires_at)
-  FROM delegations d WHERE d.wallet_id = w.id AND d.status IN ('active', 'submitted', 'awaiting_signature')
-  ORDER BY d.status = 'active' DESC LIMIT 1) AS delegation`;
+const DELEGATION_JSON = `(SELECT json_build_object('id', d.id, 'agentId', d.agent_id, 'kind', d.kind, 'status', d.status, 'expiresAt', d.expires_at)
+  FROM delegations d WHERE d.wallet_id = w.id AND d.status IN ('active', 'disabled', 'submitted', 'awaiting_signature')
+  ORDER BY d.status = 'active' DESC, d.status = 'disabled', d.created_at DESC LIMIT 1) AS delegation`;
 const DEPLOY_TX = `(SELECT s.tx_hash FROM chain_submissions s WHERE s.subject_id = w.id AND s.purpose = 'deploy_safe' AND s.status <> 'dropped'
   ORDER BY s.created_at DESC LIMIT 1) AS deploy_tx`;
 const SELECT = `SELECT w.*, ${DELEGATION_JSON}, ${DEPLOY_TX} FROM wallets w`;
@@ -26,7 +26,7 @@ export const walletView = (row: WalletRow) => ({
   failureCode: row.failure_code as string | null, deployTxHash: row.deploy_tx ? hex(row.deploy_tx) : null,
   /** Set when the last chain read found something other than "owned only by this person". */
   onChainProblem: row.onchain_problem as string | null, onChainCheckedAt: row.onchain_checked_at as Date | null,
-  delegation: row.delegation as { id: string; agentId: string; status: string; expiresAt: string } | null,
+  delegation: row.delegation as { id: string; agentId: string; kind: "link" | "policy"; status: string; expiresAt: string } | null,
   createdAt: row.created_at as Date,
 });
 
@@ -34,7 +34,7 @@ export const walletView = (row: WalletRow) => ({
 export async function findWallet(q: Queryable, caller: Caller, id: string, lock = ""): Promise<WalletRow> {
   const { rows: [row] } = caller.kind === "user"
     ? await q.query(`${SELECT} WHERE w.id = $1 AND w.project_id = $2 AND w.owner_user_id = $3 ${lock}`, [id, caller.projectId, caller.userId])
-    : await q.query(`${SELECT} WHERE w.id = $1 AND w.project_id = $2 AND EXISTS (SELECT FROM delegations d WHERE d.wallet_id = w.id AND d.agent_id = $3 AND d.status = 'active') ${lock}`, [id, caller.projectId, caller.agentId]);
+    : await q.query(`${SELECT} WHERE w.id = $1 AND w.project_id = $2 AND EXISTS (SELECT FROM delegations d WHERE d.wallet_id = w.id AND d.agent_id = $3 AND d.status IN ('active', 'disabled')) ${lock}`, [id, caller.projectId, caller.agentId]);
   if (!row) throw notFound("Wallet");
   return row;
 }

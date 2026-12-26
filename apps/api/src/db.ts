@@ -43,7 +43,7 @@ export async function audit(q: Queryable, event: { projectId: string | null; wal
   );
 }
 
-export type JobKind = "deploy_safe" | "owner_action" | "delegation_check" | "refresh_wallet";
+export type JobKind = "deploy_safe" | "owner_action" | "delegation_check" | "refresh_wallet" | "transaction";
 export const enqueue = (q: Queryable, kind: JobKind, subjectId: string) =>
   q.query("INSERT INTO jobs (kind, subject_id) VALUES ($1, $2) ON CONFLICT (kind, subject_id) DO NOTHING", [kind, subjectId]);
 

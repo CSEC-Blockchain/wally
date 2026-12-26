@@ -1,21 +1,25 @@
 import {
-  type Call, type SafeTx, attachAgentSignature, buildDelegationCheck, encodeSafeDeployment, encodeSafeExecution, linkMatchesLogs,
-  probeDelegation, readRoles, readSafe, revertData, safeProblems,
+  type Call, type PolicyRules, type RoleKind, type SafeTx, attachAgentSignature, buildDelegationCheck, compilePolicy, encodeInstallPolicy, encodeSafeDeployment,
+  encodeSafeExecution, erc20Abi, explainRevert, getNetwork, limitsMatch, linkMatchesLogs, policyMatchesLogs, probeDelegation, readAllowances, readRoles, readSafe,
+  revertData, rolesAbi, safeProblems,
 } from "@wally/shared";
 import {
-  type LocalAccount, type PublicClient, type TransactionReceipt, TransactionReceiptNotFoundError, keccak256,
+  type Hex, type LocalAccount, type PublicClient, type TransactionReceipt, TransactionReceiptNotFoundError, isAddressEqual, keccak256, parseEventLogs,
 } from "viem";
 import { safeMessage } from "./chain";
 import { type Actor, type Db, type JobKind, type Queryable, address, audit, bytes, hex, newId, transaction } from "./db";
-import { parseSafeTx } from "./delegations";
+import { type ActionKind, OPEN_REMOVAL, forProbe, installs, parseSafeTx } from "./delegations";
+import { createScanner } from "./scanner";
+import { payloadFor } from "./transactions";
 
-/** Fixed limits. Estimating is unsafe here: a failing Safe deployment can burn everything it is given. */
-const GAS = { deploy_safe: 500_000n, owner_action: 1_500_000n, delegation_check: 400_000n } as const;
+/** The most each kind may use. A failing Safe deployment can burn everything it is given, so that one is never estimated. */
+const GAS = { deploy_safe: 500_000n, owner_action: 8_000_000n, delegation_check: 400_000n, transaction: 1_000_000n } as const;
+const ESTIMATED: RelayKind[] = ["owner_action", "transaction"];
 type RelayKind = keyof typeof GAS;
 const MAX_ATTEMPTS = 8;
 const SYSTEM: Actor = { type: "system" };
 
-type Deps = { db: Db; chain: PublicClient; chainId: number; relayer: LocalAccount; leaseSeconds?: number };
+type Deps = { db: Db; chain: PublicClient; chainId: number; relayer: LocalAccount; leaseSeconds?: number; confirmations?: number };
 type Submission = { id: string; tx_hash: Buffer; raw_tx: Buffer; status: string; relayer_nonce: string; block_number: string | null };
 /** Something this subject can never recover from. Its row is marked failed with this code. */
 class Permanent extends Error { constructor(readonly code: string) { super(code); } }
@@ -30,9 +34,11 @@ type Relay = {
   settle: (receipt: TransactionReceipt) => Promise<void>;
   fail: (code: string) => Promise<void>;
   onSubmitted?: (q: Queryable) => Promise<unknown>;
+  /** Turns the chain's refusal into the code recorded for a failure. */
+  explain?: (data: Hex) => string;
 };
 
-export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }: Deps) {
+export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, confirmations = 3 }: Deps) {
   const me = bytes(relayer.address);
 
   /** Subjects being given up on. For these, `relay` records the failure instead of sending. */
@@ -49,24 +55,31 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
     if (await r.alreadyDone?.()) return;
 
     const call = await r.call();
+    let gas: bigint = GAS[kind];
     try {
-      await chain.call({ account: relayer.address, ...call, gas: GAS[kind] });
+      await chain.call({ account: relayer.address, ...call, gas });
+      if (ESTIMATED.includes(kind)) {
+        // Room for state that changes before it lands, such as a budget window that starts anew.
+        const estimate = (await chain.estimateGas({ account: relayer.address, ...call }) * 13n) / 10n + 50_000n;
+        if (estimate < gas) gas = estimate;
+      }
     } catch (error) {
-      if (revertData(error) === undefined) throw error; // no answer from the chain, so try again later
+      const data = revertData(error);
+      if (data === undefined) throw error; // no answer from the chain, so try again later
       const { rows: [job] } = await db.query("SELECT attempts FROM jobs WHERE kind = $1 AND subject_id = $2", [kind, subjectId]);
-      if (job.attempts >= 2) throw new Permanent("simulation_reverted");
+      if (job.attempts >= 2) throw new Permanent(r.explain?.(data) ?? "simulation_reverted");
       throw new Error("Simulation reverted. The RPC node may be behind, so this is tried three times.");
     }
 
     const fees = await chain.estimateFeesPerGas();
-    const maxFeePerGas = fees.maxFeePerGas * 3n; // room for the price to rise, because Phase 1 has no fee replacement
-    if (await chain.getBalance({ address: relayer.address }) < GAS[kind] * maxFeePerGas) throw new Error("The relayer needs more test ETH.");
+    const maxFeePerGas = fees.maxFeePerGas * 3n; // room for the price to rise, because there is no fee replacement
+    if (await chain.getBalance({ address: relayer.address }) < gas * maxFeePerGas) throw new Error("The relayer needs more test ETH.");
     const chainNonce = await chain.getTransactionCount({ address: relayer.address, blockTag: "pending" });
 
     const submission = await transaction(db, async (tx) => {
       const { rows: [row] } = await tx.query("SELECT next_nonce FROM relayers WHERE address = $1 FOR UPDATE", [me]);
       const nonce = Math.max(Number(row.next_nonce), chainNonce);
-      const raw = await relayer.signTransaction({ chainId, type: "eip1559", ...call, nonce, gas: GAS[kind], maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+      const raw = await relayer.signTransaction({ chainId, type: "eip1559", ...call, nonce, gas, maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
       const { rows: [saved] } = await tx.query(
         `INSERT INTO chain_submissions (id, subject_id, purpose, wallet_id, relayer_address, relayer_nonce, tx_hash, raw_tx)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`, [newId("sub"), subjectId, kind, r.walletId, me, nonce, bytes(keccak256(raw)), bytes(raw)]);
@@ -131,48 +144,84 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
 
   async function ownerAction(id: string): Promise<Again> {
     const { rows: [a] } = await db.query(
-      `SELECT o.*, d.role_number, d.expires_at, g.signer_address FROM owner_actions o
-       JOIN delegations d ON d.id = o.delegation_id JOIN agents g ON g.id = d.agent_id WHERE o.id = $1`, [id]);
+      `SELECT o.*, d.role_number, d.expires_at, d.kind AS role_kind, g.signer_address, p.rules FROM owner_actions o
+       JOIN delegations d ON d.id = o.delegation_id JOIN agents g ON g.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id WHERE o.id = $1`, [id]);
     if (!["queued", "submitted"].includes(a.status)) return;
     const w = await walletRow(a.wallet_id);
     const safe = address(w.address), owner = address(w.owner_address);
-    const target = { chainId: w.chain_id as number, safe, owner, agent: address(a.signer_address), roleNumber: a.role_number as number };
-    const { rows: [previous] } = await db.query(
-      "SELECT d.id, d.role_number, g.signer_address FROM delegations d JOIN agents g ON g.id = d.agent_id WHERE d.wallet_id = $1 AND d.status = 'active' AND d.id <> $2", [w.id, a.delegation_id]);
+    const kind = a.kind as ActionKind;
+    const target = forProbe(w, { ...a, kind: a.role_kind });
+    const rules = a.rules as PolicyRules | null;
+    /** Everything that may still hold a role on-chain. The owner signed for removing these. */
+    const { rows: earlier } = await db.query(
+      `SELECT d.id, d.status, d.kind, d.role_number, g.signer_address, p.rules FROM delegations d JOIN agents g ON g.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id
+       WHERE d.wallet_id = $1 AND d.id <> $2 AND (d.status = 'active' OR d.failure_code = 'verification_failed') ORDER BY d.status = 'active' DESC, d.created_at DESC`, [w.id, a.delegation_id]);
+    const removes = earlier.map((d) => ({ kind: d.kind as RoleKind, agent: address(d.signer_address), roleNumber: d.role_number as number }));
+    const word = a.role_kind === "policy" ? "policy" : "delegation";
 
     const finish = (ok: boolean, code: string | null, data: object = {}) => transaction(db, async (tx) => {
       const { rowCount } = await tx.query("UPDATE owner_actions SET status = $2, failure_code = $3, updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [id, ok ? "confirmed" : "failed", code]);
       if (!rowCount) return;
-      const link = a.kind === "link_agent";
-      if (ok && link) {
-        if (previous) await tx.query("UPDATE delegations SET status = 'revoked', failure_code = 'replaced', ended_at = now(), updated_at = now() WHERE id = $1 AND status = 'active'", [previous.id]);
+      if (ok && installs(kind)) {
+        await tx.query(
+          `UPDATE delegations SET status = CASE WHEN status = 'failed' THEN status ELSE 'revoked' END, failure_code = 'replaced', ended_at = coalesce(ended_at, now()), updated_at = now()
+           WHERE wallet_id = $1 AND id <> $2 AND (status IN ('active', 'disabled') OR failure_code = 'verification_failed')`, [w.id, a.delegation_id]);
         await tx.query("UPDATE delegations SET status = 'active', activated_at = now(), onchain_checked_at = now(), updated_at = now() WHERE id = $1", [a.delegation_id]);
       } else if (ok) {
-        await tx.query("UPDATE delegations SET status = 'revoked', failure_code = NULL, ended_at = now(), onchain_checked_at = now(), updated_at = now() WHERE id = $1", [a.delegation_id]);
-      } else if (link) {
+        await tx.query("UPDATE delegations SET status = $2, failure_code = NULL, ended_at = now(), onchain_checked_at = now(), updated_at = now() WHERE id = $1", [a.delegation_id, kind === "disable_policy" ? "disabled" : "revoked"]);
+      } else if (installs(kind)) {
         await tx.query("UPDATE delegations SET status = 'failed', failure_code = $2, ended_at = now(), updated_at = now() WHERE id = $1", [a.delegation_id, code]);
       }
-      const type = ok ? (link ? "delegation.active" : "delegation.revoked") : link ? "delegation.failed" : "delegation.revocation_failed";
-      await audit(tx, { projectId: w.project_id, walletId: w.id, type, actor: SYSTEM, data: { ownerActionId: id, delegationId: a.delegation_id, code, ...data } });
+      const event = installs(kind) ? (ok ? `${word}.active` : `${word}.failed`) : kind === "disable_policy" ? (ok ? "policy.disabled" : "policy.disable_failed") : ok ? "delegation.revoked" : "delegation.revocation_failed";
+      await audit(tx, { projectId: w.project_id, walletId: w.id, type: event, actor: SYSTEM, data: { ownerActionId: id, delegationId: a.delegation_id, code, ...(word === "policy" ? { version: a.role_number } : {}), ...data } });
     });
+
+    /**
+     * The agent paid between the owner's signature and now, so the budget to carry over is out of date and the
+     * contract refused the change. Nothing happened on-chain: put it back in front of the owner with fresh numbers.
+     */
+    const askAgain = async (data: object = {}): Promise<boolean> => {
+      if (!rules) return false;
+      const signed = parseSafeTx(a.safe_tx) as SafeTx;
+      const [state, roles, allowances] = await Promise.all([readSafe(chain, safe), readRoles(chain, w.chain_id, safe), readAllowances(chain, w.chain_id, safe)]);
+      if (!state.deployed || state.nonce !== signed.nonce) return false;
+      const now = encodeInstallPolicy({
+        chainId: w.chain_id, safe, agent: target.agent, version: a.role_number, policy: compilePolicy(w.chain_id, rules), allowances, removes, rolesDeployed: roles.deployed, moduleEnabled: state.modules.length > 0,
+      }, state.nonce);
+      if (now.data === signed.data) return false; // the budgets are not what stopped it
+      await transaction(db, async (tx) => {
+        const { rowCount } = await tx.query(
+          `UPDATE owner_actions SET status = 'awaiting_signature', failure_code = 'budget_changed', safe_tx = NULL, safe_tx_hash = NULL, safe_nonce = NULL, signature = NULL, updated_at = now()
+           WHERE id = $1 AND status IN ('queued', 'submitted')`, [id]);
+        if (!rowCount) return;
+        await tx.query("UPDATE delegations SET status = 'awaiting_signature', updated_at = now() WHERE id = $1 AND status = 'submitted'", [a.delegation_id]);
+        await audit(tx, { projectId: w.project_id, walletId: w.id, type: "policy.budget_changed", actor: SYSTEM, data: { ownerActionId: id, version: a.role_number, ...data } });
+      });
+      return true;
+    };
 
     /** A successful receipt is not proof. Read back every property the owner was promised. */
     const settle = async (receipt: TransactionReceipt) => {
       const at = { blockNumber: receipt.blockNumber };
       const data = { txHash: receipt.transactionHash };
       const now = await probeDelegation(chain, target, at);
-      if (a.kind === "revoke_agent") {
+      if (!installs(kind)) {
         const gone = !now.authorized && ["no_membership", "module_disabled"].includes(now.reason);
         return finish(gone, gone ? null : receipt.status === "reverted" ? "transaction_reverted" : "verification_failed", data);
       }
-      if (receipt.status === "reverted") return finish(false, now.authorized ? "verification_failed" : "transaction_reverted", data);
-      const [state, roles, old] = await Promise.all([
-        readSafe(chain, safe, at), readRoles(chain, w.chain_id, safe, at),
-        previous ? probeDelegation(chain, { ...target, agent: address(previous.signer_address), roleNumber: previous.role_number }, at) : null,
+      if (receipt.status === "reverted") {
+        if (!now.authorized && await askAgain(data)) return;
+        return finish(false, now.authorized ? "verification_failed" : "transaction_reverted", data);
+      }
+      const [state, roles, allowances, old] = await Promise.all([
+        readSafe(chain, safe, at), readRoles(chain, w.chain_id, safe, at), readAllowances(chain, w.chain_id, safe, at),
+        Promise.all(earlier.map((d) => probeDelegation(chain, forProbe(w, d), at))),
       ]);
-      const ok = now.authorized && !old?.authorized && roles.controlledBySafe && state.deployed && state.modules.length === 1
+      const policy = rules && compilePolicy(w.chain_id, rules);
+      const ok = now.authorized && !old.some((o) => o.authorized) && roles.controlledBySafe && state.deployed && state.modules.length === 1
         && safeProblems(w.chain_id, safe, owner, state).length === 0
-        && linkMatchesLogs(receipt.logs, { ...target, expiresAt: Math.floor(a.expires_at.getTime() / 1000) });
+        && (policy ? limitsMatch(policy, allowances) && policyMatchesLogs(receipt.logs, { ...target, version: a.role_number, policy, removes })
+          : linkMatchesLogs(receipt.logs, { ...target, expiresAt: Math.floor(a.expires_at.getTime() / 1000) }));
       return finish(ok, ok ? null : "verification_failed", data);
     };
 
@@ -183,9 +232,58 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
       fail: async (code) => {
         // The owner may have submitted the same transaction themselves, so look before calling it a failure.
         const now = await probeDelegation(chain, target);
-        if (a.kind === "revoke_agent") return finish(!now.authorized && now.reason === "no_membership", now.authorized ? code : null);
+        if (!installs(kind)) return finish(!now.authorized && now.reason === "no_membership", now.authorized ? code : null);
+        if (!now.authorized && await askAgain()) return;
         return finish(false, now.authorized ? "verification_failed" : code);
       },
+    });
+  }
+
+  /** Relays a payment or contract call the agent signed. The Roles contract applies the policy when it runs. */
+  async function agentTransaction(id: string): Promise<Again> {
+    const { rows: [t] } = await db.query(
+      `SELECT t.*, d.role_number, g.signer_address, g.status AS agent_status, d.status AS delegation_status,
+         EXISTS (SELECT FROM owner_actions o WHERE o.delegation_id = d.id AND ${OPEN_REMOVAL}) AS ending
+       FROM transactions t JOIN delegations d ON d.id = t.delegation_id JOIN agents g ON g.id = d.agent_id WHERE t.id = $1`, [id]);
+    if (!["queued", "submitted"].includes(t.status)) return;
+    const w = await walletRow(t.wallet_id);
+    const safe = address(w.address), signer = address(t.signer_address);
+    const payload = payloadFor(w.chain_id, safe, t.role_number, id, t.request);
+
+    const finish = (code: string | null, data: { txHash?: Hex; blockNumber?: bigint } = {}) => transaction(db, async (tx) => {
+      const { rowCount } = await tx.query(
+        `UPDATE transactions SET status = $2, failure_code = $3, tx_hash = coalesce(tx_hash, $4), block_number = coalesce(block_number, $5), settled_at = now(), updated_at = now()
+         WHERE id = $1 AND status IN ('queued', 'submitted')`, [id, code ? "failed" : "confirmed", code, data.txHash ? bytes(data.txHash) : null, data.blockNumber?.toString() ?? null]);
+      if (rowCount) await audit(tx, { projectId: w.project_id, walletId: w.id, type: code ? "transaction.failed" : "transaction.confirmed", actor: SYSTEM, data: { transactionId: id, code, txHash: data.txHash } });
+    });
+    /** Roles remembers each payload it has run, and only if it succeeded. */
+    const ran = (at: { blockNumber?: bigint } = {}) => chain.readContract({ address: payload.roles, abi: rolesAbi, functionName: "consumed", args: [signer, payload.hash], ...at });
+    const call = () => attachAgentSignature(payload.roles, payload.data, payload.salt, hex(t.signature));
+
+    return relay("transaction", id, {
+      walletId: w.id, projectId: w.project_id, explain: explainRevert,
+      // The agent may have submitted the same signature itself.
+      alreadyDone: async () => { if (!(await ran())) return false; await finish(null); return true; },
+      call: () => {
+        if (t.agent_status !== "active") throw new Permanent("agent_disabled");
+        if (t.delegation_status !== "active" || t.ending) throw new Permanent("access_ending");
+        return call();
+      },
+      onSubmitted: (tx) => tx.query("UPDATE transactions SET status = 'submitted', updated_at = now() WHERE id = $1 AND status = 'queued'", [id]),
+      settle: async (receipt) => {
+        const at = { txHash: receipt.transactionHash, blockNumber: receipt.blockNumber };
+        if (receipt.status === "success") {
+          const hashes = parseEventLogs({ abi: rolesAbi, eventName: "HashExecuted", logs: receipt.logs.filter((l) => isAddressEqual(l.address, payload.roles)) });
+          const paid = t.token === null || parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs.filter((l) => isAddressEqual(l.address, getNetwork(w.chain_id).tokens[t.token as "USDC"].address)) })
+            .some((e) => isAddressEqual(e.args.from, safe) && e.args.to.toLowerCase() === t.request.to.toLowerCase() && e.args.value === BigInt(t.amount));
+          return finish(hashes.some((e) => e.args.hash === payload.hash) && paid ? null : "verification_failed", at);
+        }
+        if (await ran({ blockNumber: receipt.blockNumber })) return finish(null);
+        // A receipt does not say why. Asking the same question at that block does.
+        const why = await chain.call({ account: relayer.address, ...call(), blockNumber: receipt.blockNumber }).then(() => "transaction_reverted", (e) => { const data = revertData(e); return data ? explainRevert(data) : "transaction_reverted"; });
+        return finish(why === "unknown_revert" ? "transaction_reverted" : why, at);
+      },
+      fail: async (code) => finish(await ran() ? null : code),
     });
   }
 
@@ -220,10 +318,10 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
     const at = { blockNumber: number };
     const problem = safeProblems(w.chain_id, safe, owner, await readSafe(chain, safe, at))[0] ?? null;
     const { rows } = await db.query(
-      `SELECT d.id, d.status, d.role_number, d.failure_code, g.signer_address FROM delegations d JOIN agents g ON g.id = d.agent_id
-       WHERE d.wallet_id = $1 AND (d.status = 'active' OR (d.status = 'failed' AND d.role_number = (SELECT max(role_number) FROM delegations WHERE wallet_id = $1)))
+      `SELECT d.id, d.kind, d.status, d.role_number, d.failure_code, g.signer_address, p.rules FROM delegations d JOIN agents g ON g.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id
+       WHERE d.wallet_id = $1 AND (d.status = 'active' OR (d.status = 'failed' AND d.created_at = (SELECT max(created_at) FROM delegations WHERE wallet_id = $1)))
        AND NOT EXISTS (SELECT FROM owner_actions o WHERE o.wallet_id = $1 AND o.status IN ('queued', 'submitted'))`, [id]);
-    const probes = await Promise.all(rows.map((d) => probeDelegation(chain, { chainId: w.chain_id, safe, owner, agent: address(d.signer_address), roleNumber: d.role_number }, at)));
+    const probes = await Promise.all(rows.map((d) => probeDelegation(chain, forProbe(w, d), at)));
     await transaction(db, async (tx) => {
       const changed = await tx.query("UPDATE wallets SET onchain_problem = $2, onchain_checked_at = now() WHERE id = $1 AND onchain_problem IS DISTINCT FROM $2", [id, problem]);
       if (changed.rowCount) await audit(tx, { projectId: w.project_id, walletId: id, type: problem ? "wallet.onchain_problem" : "wallet.onchain_problem_cleared", actor: SYSTEM, data: { problem } });
@@ -240,7 +338,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
     });
   }
 
-  const handlers: Record<JobKind, (id: string) => Promise<Again>> = { deploy_safe: deploySafe, owner_action: ownerAction, delegation_check: delegationCheck, refresh_wallet: refreshWallet };
+  const handlers: Record<JobKind, (id: string) => Promise<Again>> = { deploy_safe: deploySafe, owner_action: ownerAction, delegation_check: delegationCheck, refresh_wallet: refreshWallet, transaction: agentTransaction };
 
   async function giveUp(kind: JobKind, id: string, code: string): Promise<boolean> {
     if (kind === "refresh_wallet") return true;
@@ -276,6 +374,8 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
     return true;
   }
 
+  const scan = createScanner({ db, chain, chainId, confirmations });
+  const expireUnsigned = () => db.query("UPDATE transactions SET status = 'expired', settled_at = now(), updated_at = now() WHERE status = 'awaiting_signature' AND sign_by <= now()");
   const scheduleRefreshes = () => db.query(
     `INSERT INTO jobs (kind, subject_id) SELECT 'refresh_wallet', id FROM wallets
      WHERE status = 'deployed' AND (onchain_checked_at IS NULL OR onchain_checked_at < now() - interval '5 minutes') ON CONFLICT DO NOTHING`);
@@ -283,7 +383,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
   let stopping = false;
   let running: Promise<unknown> = Promise.resolve();
   return {
-    runOne,
+    runOne, scan,
     async start(concurrency = 3) {
       await db.query("INSERT INTO relayers (address) VALUES ($1) ON CONFLICT DO NOTHING", [me]);
       const idle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -293,7 +393,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60 }:
           if (busy !== true && !stopping) await idle(pause);
         }
       };
-      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); }, 5_000)]);
+      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); await expireUnsigned(); }, 5_000), loop(scan, 4_000)]);
     },
     async stop() { stopping = true; await running; },
   };
