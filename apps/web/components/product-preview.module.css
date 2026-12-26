@@ -9,8 +9,8 @@
 .head { display: flex; align-items: center; gap: 11px; margin-bottom: 20px; font-weight: 500; }
 .head small { display: block; font-weight: 400; }
 .avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--blue-soft); color: var(--blue); font-weight: 600; }
-.balance { margin: 2px 0 20px; font-size: 38px; font-weight: 500; letter-spacing: -0.045em; line-height: 1.1; animation: tick 0.45s ease-out; }
-.balance span { font-size: 17px; letter-spacing: -0.02em; color: var(--ink-3); }
+.balance { display: flex; align-items: center; gap: 9px; margin: 6px 0 20px; font-size: 36px; font-weight: 500; letter-spacing: -0.045em; line-height: 1.1; animation: tick 0.45s ease-out; }
+.balance span { align-self: end; padding-bottom: 5px; margin-left: -2px; font-size: 16px; letter-spacing: -0.02em; color: var(--ink-3); }
 .meterLabel, .owner { display: flex; justify-content: space-between; }
 .meter { height: 6px; margin: 8px 0 18px; border-radius: 6px; background: var(--green-soft); overflow: hidden; }
 .meter span { display: block; width: 34.5%; height: 100%; border-radius: inherit; background: var(--green-mid); }
@@ -35,7 +35,8 @@
 .rowMain { flex: 1; min-width: 0; }
 .rowMain > span { display: block; font-weight: 500; }
 .rowEnd { text-align: right; }
-.rowEnd > span, .rowEnd > small { display: block; }
+.rowEnd > small { display: block; }
+.amount { display: inline-flex; align-items: center; gap: 5px; }
 .struck { color: var(--ink-3); text-decoration: line-through; }
 .badge { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; transition: background 0.25s, color 0.25s; }
 .badge.approved { background: var(--green-soft); color: var(--green); }
