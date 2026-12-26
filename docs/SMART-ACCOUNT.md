@@ -230,7 +230,7 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 | [Owner replaces the agent](https://sepolia.basescan.org/tx/0xbd9e2ee2de42ea839e086747442e377425e379b49315f1a708535e288e964fd4) | 346,022 |
 | [Owner revokes the agent](https://sepolia.basescan.org/tx/0x8e80519a2fc596d2da672bebb8e3d3c4813fa3d4ba328170e0432d793b4d2309) | 75,370 |
 
-**Phase 2** (2026-12-26) ran the full spending policy on a **local fork** that executes the real Base Sepolia contract code, before `BudgetCheck` was deployed to the live network. 36 fork tests call the contracts directly, without Wally's API. **`BudgetCheck` is now deployed, but the policy itself has not been run on the live network yet.**
+**Phase 2** (2026-12-26) ran the full spending policy first on a **local fork** that executes the real Base Sepolia contract code. 36 fork tests call the contracts directly, without Wally's API.
 
 | Behaviour, contracts called directly | Result |
 |---|---|
@@ -243,7 +243,23 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 | Replay, old version, disabled, revoked, expired | All revert |
 | Gas on the fork | Payment about 180k to 220k with one recipient; first setup about 1.1M with two tokens; largest policy about 4.3M |
 
-**Still not verified:** wallet-app signing screens (A2), the spending policy with real transactions, and audit coverage of the exact deployed bytecode.
+**Phase 2, live** (2026-12-26): all 24 checks passed on Base Sepolia, with real test USDC and EURC. Calls outside the policy (over the payment limit, over the daily limit, another recipient, `approve`, changing owners or rules, another key, an old version, after switching off, after removal) were signed and run against the live contracts **without being broadcast**, and all were refused.
+
+| Live transaction | Gas |
+|---|---|
+| [Deploy the Safe](https://sepolia.basescan.org/tx/0x24cb5957e129c66baee7c2e7f34af2a7b9cc5c1702fb4e53f8c69a93b2bfc87a) | 259,243 |
+| [Owner installs a policy for USDC and EURC](https://sepolia.basescan.org/tx/0x09144baf9046ef946da047188717bad8e602c45989591148393fb954409b2876) | 1,107,462 |
+| [Agent pays 1 USDC](https://sepolia.basescan.org/tx/0x04975ab950565381ac6ff21e8ec7c4076901ed54ce71b653107381372077364f) | 222,890 |
+| [Agent pays 0.5 EURC](https://sepolia.basescan.org/tx/0xca2bb52be597c2bfb60edfafa338d03f949ce47394bc3221ae3d939d8ec03dbf) | 182,623 |
+| [Agent pays 1 USDC **without Wally's API**](https://sepolia.basescan.org/tx/0xf456c4066dd0fecd8a134e5b07f681561895bcaa3854c4e085e6ba88dbd784cf) | n/a |
+| [Owner raises the daily limit, through `BudgetCheck`](https://sepolia.basescan.org/tx/0x16c32baffc90c6f7bc0fcaeac5c084ab738afb317e9beecc20691982894d3ccd) | 688,684 |
+| [Owner switches spending off](https://sepolia.basescan.org/tx/0x9145bd7e259e45b242dd2f253aa5a954e2c6a03f78661472d9cce133c0c326b0) | 75,394 |
+| [Owner publishes a new version](https://sepolia.basescan.org/tx/0xcd96b409c12861cc4be239fb9bd65ece6d23c6c72fc151586e6ae33722239830) | 648,669 |
+| [Owner removes the agent](https://sepolia.basescan.org/tx/0xe50e8872cabd8811a916e2d4527a45d29f9058004d6b47f58d6c7227418db920) | 75,382 |
+
+**Tested on the fork but not live:** limits refilling, a policy reaching its end date, approved contract methods, and a payment landing during a limit change.
+
+**Still not verified:** wallet-app signing screens (A2), and audit coverage of the exact deployed bytecode.
 
 ## 11. The Phase 1 role: link only
 
