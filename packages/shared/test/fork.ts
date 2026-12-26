@@ -23,7 +23,7 @@ async function forkBlock() {
 export async function startFork() {
   const [port, block] = await Promise.all([freePort(), forkBlock()]);
   const bin = createRequire(import.meta.url).resolve("@foundry-rs/anvil/package.json").replace(/package\.json$/, "") + "bin.mjs";
-  const child: ChildProcess = spawn(process.execPath, [bin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", "--retries", "10", "--timeout", "3000", "--no-rate-limit"], { stdio: "ignore" });
+  const child: ChildProcess = spawn(process.execPath, [bin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", "--retries", "20", "--timeout", "2000", "--fork-retry-backoff", "100", "--no-rate-limit"], { stdio: "ignore" });
   const url = `http://127.0.0.1:${port}`;
   const client = createTestClient({ mode: "anvil", chain: baseSepolia, transport: http(url), pollingInterval: 50 }).extend(publicActions).extend(walletActions);
   for (let i = 0; ; i++) {
