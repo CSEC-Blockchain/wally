@@ -1,6 +1,6 @@
-import { links } from "@/lib/links";
-import { ButtonLink } from "./button-link";
+import Link from "next/link";
 import styles from "./closing-cta.module.css";
+import { EmailForm } from "./email-form";
 import { LandscapeBack } from "./landscape";
 
 export function ClosingCta() {
@@ -10,8 +10,8 @@ export function ClosingCta() {
       <div className={`wrap ${styles.copy}`}>
         <h2>Give your agents financial capabilities.</h2>
         <p>Keep the rules, permissions, and control in your hands.</p>
-        <ButtonLink href={links.earlyAccess}>Get early access</ButtonLink>
-        <small>Opens a public request on GitHub. There’s no waitlist form yet.</small>
+        <EmailForm kind="access" />
+        <small>Your details stay private. <Link href="/privacy">What we store, and how to remove it</Link></small>
       </div>
     </section>
   );

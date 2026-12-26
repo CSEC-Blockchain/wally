@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { links, navItems } from "@/lib/links";
 import styles from "./footer.module.css";
 import { Logo } from "./logo";
@@ -34,7 +35,7 @@ export function Footer() {
           </ul>
         </div>
       </div>
-      <p className={`wrap ${styles.legal}`}>© {new Date().getFullYear()} Wally. USDC and Base marks belong to their owners, who are not affiliated with Wally.</p>
+      <p className={`wrap ${styles.legal}`}>© {new Date().getFullYear()} Wally. USDC and Base marks belong to their owners, who are not affiliated with Wally. <Link href="/privacy">Privacy</Link></p>
     </footer>
   );
 }

@@ -1,5 +1,7 @@
 .closing { position: relative; overflow: clip; padding: clamp(56px, 6vw, 88px) 0 clamp(330px, 36vw, 660px); text-align: center; }
 .copy { position: relative; }
 .copy h2 { max-width: 12em; margin-inline: auto; font-size: clamp(38px, 5.6vw, 72px); letter-spacing: -0.05em; line-height: 1; }
-.copy p { margin: 22px 0 28px; font-size: 19px; color: var(--ink-2); }
+.copy > div { margin-inline: auto; }
+.copy small a { text-decoration: underline; text-underline-offset: 3px; }
+.copy > p { margin: 22px 0 28px; font-size: 19px; color: var(--ink-2); }
 .copy small { display: block; margin-top: 16px; font-size: 14px; color: var(--ink-2); }

@@ -1,0 +1,6 @@
+.page { max-width: 640px; padding-block: clamp(56px, 8vw, 104px) clamp(80px, 10vw, 140px); }
+.page h1 { font-size: clamp(40px, 6vw, 64px); letter-spacing: -0.05em; margin-bottom: 20px; }
+.page h2 { margin: 44px 0 10px; font-size: 24px; letter-spacing: -0.025em; scroll-margin-top: 100px; }
+.page > p { color: var(--ink-2); }
+.page > p + p { margin-top: 14px; }
+.page > div { margin-top: 24px; }
