@@ -6,23 +6,34 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
 import { type Call, ownContracts } from "../src";
 
-const freePort = () => new Promise<number>((resolve) => {
+export const freePort = () => new Promise<number>((resolve) => {
   if (process.env.FORK_PORT) return resolve(Number(process.env.FORK_PORT));
   const s = createServer().listen(0, () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); });
 });
+
+export const anvilBin = createRequire(import.meta.url).resolve("@foundry-rs/anvil/package.json").replace(/package\.json$/, "") + "bin.mjs";
 
 type Options = {
   forkUrl?: string;
   block?: string;
   /** How long one attempt may take. It normally needs about 2 seconds. Two attempts must fit in a 60 second hook. */
   patience?: number;
+  /** Keep what was copied on disk, so the next run asks the network for less. */
+  cache?: boolean;
 };
 const ATTEMPTS = 2;
+
+/*
+ * The public network answers 25 requests a second and refuses the rest. Several forks start at once, so a refusal is
+ * normal: wait a second and ask again, up to 20 times. Anvil's own test accounts are left out, because copying them
+ * takes 30 requests at once and no test uses them.
+ */
+const LIMITS = ["--accounts", "0", "--retries", "20", "--timeout", "2000", "--fork-retry-backoff", "1000", "--no-rate-limit"];
 
 /** A recent block, rounded so that runs close together share anvil's on-disk cache. */
 async function forkBlock(forkUrl: string) {
   if (process.env.FORK_BLOCK) return process.env.FORK_BLOCK;
-  const latest = await createPublicClient({ transport: http(forkUrl) }).getBlockNumber();
+  const latest = await createPublicClient({ transport: http(forkUrl, { retryCount: 7 }) }).getBlockNumber();
   return String((latest / 2000n) * 2000n);
 }
 
@@ -30,14 +41,14 @@ async function forkBlock(forkUrl: string) {
  * A local chain that runs the real contracts, copied on demand from Base Sepolia. The public network sometimes stops
  * answering, so a fork that is not ready in time is stopped and started once more. If that fails too, the error says why.
  */
-export async function startFork({ forkUrl = process.env.FORK_RPC_URL ?? "https://sepolia.base.org", block, patience = 25_000 }: Options = {}) {
+export async function startFork({ forkUrl = process.env.FORK_RPC_URL ?? "https://sepolia.base.org", block, patience = 25_000, cache = true }: Options = {}) {
   const reasons: string[] = [];
   while (reasons.length < ATTEMPTS) {
     const anvil: Anvil = { said: "" };
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`not ready after ${patience / 1000} s`)), patience); });
     try {
-      return await Promise.race([launch(anvil, forkUrl, block), late]);
+      return await Promise.race([launch(anvil, forkUrl, block, cache), late]);
     } catch (e) {
       anvil.abandoned = true;
       await anvil.kill?.();
@@ -50,12 +61,11 @@ export async function startFork({ forkUrl = process.env.FORK_RPC_URL ?? "https:/
 
 type Anvil = { said: string; abandoned?: boolean; kill?: () => Promise<void> };
 
-async function launch(anvil: Anvil, forkUrl: string, fixedBlock?: string) {
+async function launch(anvil: Anvil, forkUrl: string, fixedBlock: string | undefined, cache: boolean) {
   const [port, block] = await Promise.all([freePort(), fixedBlock ?? forkBlock(forkUrl)]);
   if (anvil.abandoned) throw new Error("abandoned");
-  const bin = createRequire(import.meta.url).resolve("@foundry-rs/anvil/package.json").replace(/package\.json$/, "") + "bin.mjs";
   // Its own process group: the package is a wrapper, and only a signal to the group is sure to end a stuck anvil.
-  const child = spawn(process.execPath, [bin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", "--retries", "20", "--timeout", "2000", "--fork-retry-backoff", "100", "--no-rate-limit"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
+  const child = spawn(process.execPath, [anvilBin, "--fork-url", forkUrl, "--fork-block-number", block, "--port", String(port), "--chain-id", "84532", "--silent", ...LIMITS, ...(cache ? [] : ["--no-storage-caching"])], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   const signal = (name: NodeJS.Signals) => { try { process.kill(-child.pid!, name); } catch { /* already gone */ } };
   const onExit = () => signal("SIGKILL");
   process.once("exit", onExit);
