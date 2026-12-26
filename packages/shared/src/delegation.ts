@@ -1,35 +1,49 @@
 import {
   type Address, type Hex, concat, encodeAbiParameters, encodeFunctionData, getAddress, hashTypedData, keccak256,
-  numberToHex, pad, recoverTypedDataAddress, stringToHex, toFunctionSelector, toHex,
+  hexToString, numberToHex, pad, recoverTypedDataAddress, stringToHex, toFunctionSelector, toHex,
 } from "viem";
 import { erc20Abi, rolesAbi, safeAbi } from "./abi";
 import { type Call, type SafeTx, buildSafeTx, encodeMultiSend, encodeRolesDeployment, normalizeSignature, predictRoles } from "./account";
 import { getNetwork } from "./chain";
 
 /*
- * Phase 1 delegation: "link only".
+ * An agent's access to a wallet is one role in the wallet's Zodiac Roles contract. There are two kinds:
  *
- * The agent's role permits exactly one call, a transfer of 0 USDC to the wallet's owner, until an expiry time.
- * It proves the delegation works on-chain and can move no money. Phase 2 replaces it with a policy role.
+ * - "link" permits exactly one call, a transfer of 0 USDC to the wallet's owner, until an expiry time.
+ *   It proves the delegation works on-chain and can move no money.
+ * - "policy" permits spending within limits (policy.ts).
  */
 
-const TRANSFER = toFunctionSelector("transfer(address,uint256)");
-const Op = { And: 1, Matches: 5, EqualTo: 16, Custom: 22 } as const;
-const Param = { None: 0, Static: 1, Calldata: 5 } as const;
+export const TRANSFER = toFunctionSelector("transfer(address,uint256)");
+export const Op = { And: 1, Or: 2, Matches: 5, EqualTo: 16, LessThan: 18, Custom: 22, WithinAllowance: 28 } as const;
+export const Param = { None: 0, Static: 1, Calldata: 5 } as const;
 
 export type Condition = { parent: number; paramType: number; operator: number; compValue: Hex };
 
-/** A new number for every link, because the key is part of what the agent signs. */
-export const linkRoleKey = (number: number): Hex => stringToHex(`link-${number}`, { size: 32 });
+export type RoleKind = "link" | "policy";
+/** One agent's hold on one role. */
+export type RoleRef = { kind: RoleKind; agent: Address; roleNumber: number };
+
+const PREFIX = { link: "link-", policy: "agent-v" } as const;
+/** A new number every time, because the key is part of what the agent signs: old signatures never fit a new role. */
+export const roleKey = (kind: RoleKind, number: number): Hex => stringToHex(`${PREFIX[kind]}${number}`, { size: 32 });
+export const linkRoleKey = (number: number): Hex => roleKey("link", number);
+
+export function parseRoleKey(key: Hex): { kind: RoleKind; roleNumber: number } | null {
+  const match = /^(link-|agent-v)([1-9]\d{0,8})$/.exec(hexToString(key, { size: 32 }));
+  return match ? { kind: match[1] === "link-" ? "link" : "policy", roleNumber: Number(match[2]) } : null;
+}
+
+export const expiryCondition = (chainId: number, expiresAt: number, parent: number, paramType: number): Condition =>
+  ({ parent, paramType, operator: Op.Custom, compValue: concat([getNetwork(chainId).contracts.expiryCondition.address, numberToHex(expiresAt, { size: 12 })]) });
 
 export function linkConditions(chainId: number, owner: Address, expiresAt: number): Condition[] {
-  const expiry = getNetwork(chainId).contracts.expiryCondition.address;
   return [
     { parent: 0, paramType: Param.Calldata, operator: Op.Matches, compValue: "0x" },
     { parent: 0, paramType: Param.None, operator: Op.And, compValue: "0x" },                        // recipient
     { parent: 0, paramType: Param.Static, operator: Op.EqualTo, compValue: numberToHex(0, { size: 32 }) }, // amount is zero
     { parent: 1, paramType: Param.Static, operator: Op.EqualTo, compValue: pad(owner) },
-    { parent: 1, paramType: Param.Static, operator: Op.Custom, compValue: concat([expiry, numberToHex(expiresAt, { size: 12 })]) },
+    expiryCondition(chainId, expiresAt, 1, Param.Static),
   ];
 }
 
@@ -37,14 +51,14 @@ export type LinkParams = {
   chainId: number; safe: Address; owner: Address; agent: Address; roleNumber: number;
   /** Unix seconds */
   expiresAt: number;
-  /** An earlier link to remove in the same transaction */
-  replaces?: { agent: Address; roleNumber: number };
+  /** An earlier role to remove in the same transaction */
+  replaces?: RoleRef;
   rolesDeployed: boolean; moduleEnabled: boolean;
 };
 
-const assign = (roles: Address, agent: Address, roleNumber: number, member: boolean): Call => ({
+export const encodeAssignment = (roles: Address, r: RoleRef, member: boolean): Call => ({
   to: roles,
-  data: encodeFunctionData({ abi: rolesAbi, functionName: "assignRoles", args: [agent, [linkRoleKey(roleNumber)], [member]] }),
+  data: encodeFunctionData({ abi: rolesAbi, functionName: "assignRoles", args: [r.agent, [roleKey(r.kind, r.roleNumber)], [member]] }),
 });
 
 /** One owner signature that installs Roles if needed and gives the agent its narrow role. */
@@ -56,17 +70,18 @@ export function encodeLinkAgent(p: LinkParams, nonce: bigint): SafeTx {
   const calls: Call[] = [];
   if (!p.rolesDeployed) calls.push(encodeRolesDeployment(p.chainId, p.safe));
   if (!p.moduleEnabled) calls.push({ to: p.safe, data: encodeFunctionData({ abi: safeAbi, functionName: "enableModule", args: [roles] }) });
-  if (p.replaces) calls.push(assign(roles, p.replaces.agent, p.replaces.roleNumber, false));
+  if (p.replaces) calls.push(encodeAssignment(roles, p.replaces, false));
   calls.push(
     { to: roles, data: encodeFunctionData({ abi: rolesAbi, functionName: "scopeTarget", args: [roleKey, usdc] }) },
     { to: roles, data: encodeFunctionData({ abi: rolesAbi, functionName: "scopeFunction", args: [roleKey, usdc, TRANSFER, linkConditions(p.chainId, p.owner, p.expiresAt), 0] }) },
-    assign(roles, p.agent, p.roleNumber, true),
+    encodeAssignment(roles, { kind: "link", agent: p.agent, roleNumber: p.roleNumber }, true),
   );
   return buildSafeTx({ to: contracts.multiSendCallOnly.address, data: encodeMultiSend(calls) }, nonce, 1);
 }
 
-export function encodeRevokeAgent(p: { chainId: number; safe: Address; agent: Address; roleNumber: number }, nonce: bigint): SafeTx {
-  return buildSafeTx(assign(predictRoles(p.chainId, p.safe), p.agent, p.roleNumber, false), nonce);
+/** Works for either kind of role. */
+export function encodeRevokeAgent(p: { chainId: number; safe: Address; agent: Address; roleNumber: number; kind?: RoleKind }, nonce: bigint): SafeTx {
+  return buildSafeTx(encodeAssignment(predictRoles(p.chainId, p.safe), { kind: p.kind ?? "link", agent: p.agent, roleNumber: p.roleNumber }, false), nonce);
 }
 
 /** The call an agent is allowed to make. `amount` and `to` exist only so tests and probes can try forbidden values. */

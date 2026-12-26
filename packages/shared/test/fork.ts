@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { type Address, type Hex, createPublicClient, createTestClient, createWalletClient, http, publicActions, toHex, walletActions, TransactionReceiptNotFoundError } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
-import { type Call, expiryConditionDeployment } from "../src";
+import { type Call, ownContracts } from "../src";
 
 const freePort = () => new Promise<number>((resolve) => {
   if (process.env.FORK_PORT) return resolve(Number(process.env.FORK_PORT));
@@ -35,7 +35,7 @@ export async function startFork() {
   const wallet = createWalletClient({ account: relayer, chain: baseSepolia, transport: http(url) });
   /** Sends for real, with a fixed gas limit so that failing calls are mined too. */
   const send = async (call: Call) => {
-    const hash = await wallet.sendTransaction({ ...call, gas: 3_000_000n });
+    const hash = await wallet.sendTransaction({ ...call, gas: 12_000_000n });
     // Polls directly. viem's waiter re-checks only when a new block arrives, and here none may ever come.
     for (let i = 0; i < 400; i++) {
       const receipt = await client.getTransactionReceipt({ hash }).catch((e) => { if (e instanceof TransactionReceiptNotFoundError) return null; throw e; });
@@ -44,15 +44,15 @@ export async function startFork() {
     }
     throw new Error(`Not mined after 20 seconds: ${hash}`);
   };
-  if (!(await client.getCode({ address: (await import("../src")).expiryConditionAddress }))) await send(expiryConditionDeployment);
+  for (const own of Object.values(ownContracts)) if (!(await client.getCode({ address: own.address }))) await send(own.call);
   return { url, client, send, relayer, stop: () => { child.kill("SIGINT"); /* a clean exit saves the cache */ } };
 }
 
 export const account = () => privateKeyToAccount(generatePrivateKey());
 
-/** Gives an address test USDC by writing the token's balance slot on the local chain. */
-export async function giveUsdc(client: Awaited<ReturnType<typeof startFork>>["client"], usdc: Address, to: Address, amount: bigint) {
+/** Gives an address test USDC or EURC by writing the token's balance slot on the local chain. */
+export async function giveUsdc(client: Awaited<ReturnType<typeof startFork>>["client"], token: Address, to: Address, amount: bigint) {
   const { keccak256, encodeAbiParameters } = await import("viem");
   const index: Hex = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, 9n]));
-  await client.setStorageAt({ address: usdc, index, value: toHex(amount, { size: 32 }) });
+  await client.setStorageAt({ address: token, index, value: toHex(amount, { size: 32 }) });
 }
