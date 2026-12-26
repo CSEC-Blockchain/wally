@@ -8,4 +8,5 @@
 .footer li span { color: #8fa396; }
 .footer li a:hover { color: #fff; }
 .legal { margin-top: 64px; padding-top: 24px; border-top: 1px solid rgb(255 255 255 / 0.13); font-size: 14px; color: #98ab9e; }
+.legal a { color: #b4c4b9; text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 800px) { .grid { grid-template-columns: 1fr 1fr; } .about { grid-column: 1 / -1; } }

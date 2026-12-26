@@ -54,11 +54,11 @@ The page must state near these that they are in development.
 
 ## 6. CTA strategy
 
-- **Primary:** *Get early access*. There is no waitlist backend yet, so it opens a prefilled public GitHub issue asking "What will your agent pay for?", and says so. The answers feed open question Q7.
+- **Primary:** *Get early access*. It leads to a form in the closing section that asks for an email address and, optionally, "What will your agent pay for?". The answers feed open question Q7. Signups go to a private Neon database through a login that can only insert, so the site cannot read the list (`apps/web/db/signups.sql`).
 - **Secondary:** *Explore the product*, and *Explore developer docs*, linking to the public docs.
 - *Log in* explains that accounts are not open yet. It must not show a form.
 - Do not use "Get started", "Launch app" or "Create wallet" until those exist.
-- Replacing the GitHub issue with an email form needs a privacy notice.
+- `/privacy` says what is stored, why and where, and takes removal requests. Keep it accurate when any of that changes. Removal is done by hand, as described in `apps/web/README.md`.
 
 ## 7. Claims
 

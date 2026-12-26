@@ -1,0 +1,18 @@
+.card { width: 100%; max-width: 440px; padding: 24px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-panel); text-align: left; }
+.card label { display: block; margin-bottom: 6px; font-size: 14.5px; font-weight: 500; }
+.card label span { font-weight: 400; color: var(--ink-3); }
+.card input, .card textarea {
+  display: block; width: 100%; margin-bottom: 18px; padding: 12px 14px; border: 1px solid #868f88; border-radius: 12px;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.4; transition: border-color 0.15s;
+}
+.card textarea { min-height: 72px; resize: vertical; }
+.card input::placeholder { color: var(--ink-3); }
+.card input:focus-visible, .card textarea:focus-visible { outline: 2px solid var(--green-mid); outline-offset: 1px; border-color: var(--green-mid); border-radius: 12px; }
+.card input[aria-invalid] { border-color: var(--red); }
+.submit { width: 100%; border: 0; cursor: pointer; }
+.submit:disabled { opacity: 0.7; cursor: progress; }
+.trap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.card p { margin: 0; font-size: 15px; text-align: center; }
+.card p:empty { display: none; }
+.card .error { margin-top: 14px; color: var(--red); }
+.card .done { color: var(--green); font-size: 17px; font-weight: 500; text-wrap: balance; }

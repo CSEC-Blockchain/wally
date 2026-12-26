@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef } from "react";
 import { navItems } from "@/lib/links";
 import { ButtonLink } from "./button-link";
@@ -14,13 +15,13 @@ export function Nav() {
   return (
     <header className={styles.header}>
       <nav className={`wrap ${styles.nav}`} aria-label="Main">
-        <a href="#main" aria-label="Wally, back to top"><Logo /></a>
+        <Link href="/#top" aria-label="Wally home"><Logo /></Link>
         <ul className={styles.links}>
           {navItems.map((item) => <li key={item.href}><a href={item.href}>{item.label}</a></li>)}
         </ul>
         <div className={styles.actions}>
           <button type="button" className={styles.login} popoverTarget="login-note">Log in</button>
-          <ButtonLink href="#early-access" size="sm">Get early access</ButtonLink>
+          <ButtonLink href="/#early-access" size="sm">Get early access</ButtonLink>
           <button type="button" className={styles.menuButton} popoverTarget="mobile-menu" aria-label="Menu">
             <Icon name="menu" size={20} />
           </button>
