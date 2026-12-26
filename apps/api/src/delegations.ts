@@ -1,5 +1,6 @@
 import {
-  type SafeTx, buildDelegationCheck, encodeLinkAgent, encodeRevokeAgent, probeDelegation, readRoles, readSafe, recoverAgentSigner,
+  type PolicyRules, type ProbeTarget, type RoleKind, type SafeTx, buildDelegationCheck, compilePolicy, encodeInstallPolicy, encodeLinkAgent, encodeRevokeAgent,
+  probeDelegation, readAllowances, readRoles, readSafe, recoverAgentSigner,
   recoverSafeSigner, safeProblems, safeTypedData, normalizeSignature,
 } from "@wally/shared";
 import { type Hex, type PublicClient, hashTypedData, isAddressEqual } from "viem";
@@ -15,9 +16,13 @@ const CHECK_MINUTES = 15;
 
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 
+export type ActionKind = "link_agent" | "revoke_agent" | "install_policy" | "disable_policy";
+/** The owner asked to take access away and has not cancelled. Wally stops relaying from this moment. */
+export const OPEN_REMOVAL = "o.kind IN ('revoke_agent', 'disable_policy') AND o.status IN ('awaiting_signature', 'queued', 'submitted')";
+
 const actionView = (row: any) => ({
   id: row.id as string, walletId: row.wallet_id as string, delegationId: row.delegation_id as string,
-  kind: row.kind as "link_agent" | "revoke_agent",
+  kind: row.kind as ActionKind,
   status: row.status as "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "cancelled",
   failureCode: row.failure_code as string | null, txHash: row.tx_hash ? hex(row.tx_hash) : null, createdAt: row.created_at as Date,
 });
@@ -25,24 +30,35 @@ const lastTx = (id: string) => `(SELECT s.tx_hash FROM chain_submissions s WHERE
 
 const delegationView = (row: any) => ({
   id: row.id as string, walletId: row.wallet_id as string, agentId: row.agent_id as string, agentName: row.agent_name as string,
-  agentAddress: address(row.signer_address), roleNumber: row.role_number as number, status: row.status as string,
+  agentAddress: address(row.signer_address), kind: row.kind as RoleKind, roleNumber: row.role_number as number, status: row.status as string,
   failureCode: row.failure_code as string | null, expiresAt: row.expires_at as Date, activatedAt: row.activated_at as Date | null, endedAt: row.ended_at as Date | null,
 });
-const DELEGATION = "SELECT d.*, a.name AS agent_name, a.signer_address FROM delegations d JOIN agents a ON a.id = d.agent_id";
+const DELEGATION = "SELECT d.*, a.name AS agent_name, a.signer_address, p.rules FROM delegations d JOIN agents a ON a.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id";
 
 /** A failed link whose access turned out to exist on-chain must still be revocable. */
 const REVOCABLE = "(d.status = 'active' OR d.failure_code = 'verification_failed')";
 
-const forProbe = (wallet: WalletRow, d: any) => ({
-  chainId: wallet.chain_id as number, safe: address(wallet.address), owner: address(wallet.owner_address), agent: address(d.signer_address), roleNumber: d.role_number as number,
-});
+export function forProbe(wallet: WalletRow, d: any): ProbeTarget {
+  const rules = d.rules as PolicyRules | null;
+  return {
+    chainId: wallet.chain_id, safe: address(wallet.address), owner: address(wallet.owner_address), agent: address(d.signer_address), roleNumber: d.role_number, kind: d.kind,
+    ...(rules ? { approved: { token: rules.tokens[0]!.token, to: rules.recipients[0]!.address } } : {}),
+  };
+}
 
 export async function requestDelegation(db: Db, chain: PublicClient, user: User, walletId: string, input: { agentId: string; expiresAt: Date }) {
   const lifetime = input.expiresAt.getTime() - Date.now();
   if (lifetime < 5 * 60_000 || lifetime > MAX_DELEGATION_DAYS * DAY) {
     throw unprocessable("invalid_expiry", `Access must last between 5 minutes and ${MAX_DELEGATION_DAYS} days.`);
   }
+  const { delegationId, ownerAction } = await requestAccess(db, chain, user, walletId, { ...input, rules: null });
+  return { delegation: delegationView((await db.query(`${DELEGATION} WHERE d.id = $1`, [delegationId])).rows[0]), ownerAction };
+}
+
+/** Records a link, or a policy version when there are rules, and the action the owner must sign to make it real. */
+export async function requestAccess(db: Db, chain: PublicClient, user: User, walletId: string, input: { agentId: string; expiresAt: Date; rules: PolicyRules | null }) {
   const expiresAt = new Date(unix(input.expiresAt) * 1000); // the chain counts whole seconds
+  const kind: RoleKind = input.rules ? "policy" : "link";
   await findWallet(db, user, walletId);
   const { rows: [agent] } = await db.query("SELECT * FROM agents WHERE id = $1 AND project_id = $2", [input.agentId, user.projectId]);
   if (!agent) throw notFound("Agent");
@@ -51,22 +67,25 @@ export async function requestDelegation(db: Db, chain: PublicClient, user: User,
   try {
     return await transaction(db, async (tx) => {
       const wallet = await findWallet(tx, user, walletId, "FOR UPDATE OF w");
-      if (wallet.status !== "deployed") throw conflict("wallet_not_deployed", "Deploy the wallet before linking an agent.");
+      if (wallet.status !== "deployed") throw conflict("wallet_not_deployed", "Deploy the wallet before giving an agent access.");
       const { rows: [current] } = await tx.query("SELECT status FROM agents WHERE id = $1 FOR UPDATE", [agent.id]);
       if (current.status !== "active") throw conflict("agent_disabled", "That agent is disabled.");
-      const elsewhere = await tx.query("SELECT FROM delegations WHERE agent_id = $1 AND wallet_id <> $2 AND status IN ('active', 'submitted', 'awaiting_signature')", [agent.id, walletId]);
+      const elsewhere = await tx.query("SELECT FROM delegations WHERE agent_id = $1 AND wallet_id <> $2 AND status IN ('active', 'disabled', 'submitted', 'awaiting_signature')", [agent.id, walletId]);
       if (elsewhere.rowCount) throw conflict("agent_has_wallet", "That agent is already linked to another wallet.");
-      const id = newId("dlg");
-      await tx.query(
-        `INSERT INTO delegations (id, wallet_id, agent_id, role_number, expires_at)
-         SELECT $1, $2, $3, coalesce(max(role_number), 0) + 1, $4 FROM delegations WHERE wallet_id = $2`, [id, walletId, agent.id, expiresAt]);
+      const delegationId = newId("dlg");
+      const { rows: [{ role_number: number }] } = await tx.query(
+        `INSERT INTO delegations (id, wallet_id, agent_id, kind, role_number, expires_at)
+         SELECT $1, $2, $3, $4, coalesce(max(role_number), 0) + 1, $5 FROM delegations WHERE wallet_id = $2 AND kind = $4 RETURNING role_number`, [delegationId, walletId, agent.id, kind, expiresAt]);
+      const policyId = newId("pol");
+      if (input.rules) await tx.query("INSERT INTO policies (id, wallet_id, delegation_id, version, rules, created_by) VALUES ($1, $2, $3, $4, $5, $6)", [policyId, walletId, delegationId, number, input.rules, user.userId]);
       const actionId = newId("act");
-      await tx.query("INSERT INTO owner_actions (id, wallet_id, delegation_id, kind) VALUES ($1, $2, $3, 'link_agent')", [actionId, walletId, id]);
-      await audit(tx, { projectId: user.projectId, walletId, type: "delegation.requested", actor: { type: "user", id: user.userId }, data: { delegationId: id, agentId: agent.id, expiresAt } });
-      return { delegation: delegationView((await tx.query(`${DELEGATION} WHERE d.id = $1`, [id])).rows[0]), ownerAction: await getOwnerAction(tx, user, actionId) };
+      await tx.query("INSERT INTO owner_actions (id, wallet_id, delegation_id, kind) VALUES ($1, $2, $3, $4)", [actionId, walletId, delegationId, input.rules ? "install_policy" : "link_agent"]);
+      await audit(tx, { projectId: user.projectId, walletId, type: input.rules ? "policy.created" : "delegation.requested", actor: { type: "user", id: user.userId },
+        data: { delegationId, agentId: agent.id, expiresAt, ...(input.rules ? { version: number, rules: input.rules } : {}) } });
+      return { delegationId, policyId, ownerAction: await getOwnerAction(tx, user, actionId) };
     });
   } catch (error) {
-    if (violated(error)) throw conflict("delegation_in_progress", "Finish or cancel the link that is already in progress.");
+    if (violated(error)) throw conflict("delegation_in_progress", "Finish or cancel the change that is already in progress.");
     throw error;
   }
 }
@@ -74,8 +93,8 @@ export async function requestDelegation(db: Db, chain: PublicClient, user: User,
 /** The stored record plus what the chain says at this moment. */
 export async function getDelegation(db: Db, chain: PublicClient, caller: Caller, walletId: string) {
   const wallet = await findWallet(db, caller, walletId);
-  const { rows } = await db.query(`${DELEGATION} WHERE d.wallet_id = $1 ORDER BY d.role_number DESC LIMIT 20`, [walletId]);
-  const current = rows.find((d) => d.status === "active") ?? rows.find((d) => d.failure_code === "verification_failed");
+  const { rows } = await db.query(`${DELEGATION} WHERE d.wallet_id = $1 ORDER BY d.created_at DESC LIMIT 20`, [walletId]);
+  const current = rows.find((d) => d.status === "active") ?? rows.find((d) => d.failure_code === "verification_failed") ?? rows.find((d) => d.status === "disabled");
   const pending = rows.find((d) => ["awaiting_signature", "submitted"].includes(d.status));
   const { rows: actions } = await db.query(
     `SELECT o.*, ${lastTx("o.id")} FROM owner_actions o WHERE o.wallet_id = $1 AND o.status IN ('awaiting_signature', 'queued', 'submitted') ORDER BY o.created_at DESC`, [walletId]);
@@ -92,16 +111,25 @@ export async function getDelegation(db: Db, chain: PublicClient, caller: Caller,
   };
 }
 
-export async function requestRevocation(db: Db, user: User, walletId: string) {
+export const requestRevocation = (db: Db, user: User, walletId: string) => requestRemoval(db, user, walletId, "revoke_agent");
+
+/** Both kinds remove the agent's role on-chain. Disabling keeps the agent linked, so its policy can be published again. */
+export async function requestRemoval(db: Db, user: User, walletId: string, kind: "revoke_agent" | "disable_policy") {
   return transaction(db, async (tx) => {
     await findWallet(tx, user, walletId, "FOR UPDATE OF w");
-    const { rows: [d] } = await tx.query(`SELECT d.* FROM delegations d WHERE d.wallet_id = $1 AND ${REVOCABLE} ORDER BY d.status = 'active' DESC, d.role_number DESC LIMIT 1`, [walletId]);
+    const { rows: [d] } = await tx.query(`SELECT d.* FROM delegations d WHERE d.wallet_id = $1 AND (${REVOCABLE} OR d.status = 'disabled') ORDER BY d.status = 'active' DESC, d.status = 'disabled', d.created_at DESC LIMIT 1`, [walletId]);
+    if (kind === "disable_policy" && (d?.kind !== "policy" || d.status !== "active")) throw conflict("nothing_to_disable", "This wallet has no policy in force.");
     if (!d) throw conflict("nothing_to_revoke", "No agent has access to this wallet.");
-    const { rows: [open] } = await tx.query("SELECT id FROM owner_actions WHERE delegation_id = $1 AND kind = 'revoke_agent' AND status IN ('awaiting_signature', 'queued', 'submitted')", [d.id]);
-    if (open) return getOwnerAction(tx, user, open.id);
+    const { rows: [open] } = await tx.query(`SELECT o.id, o.kind, o.status FROM owner_actions o WHERE o.delegation_id = $1 AND ${OPEN_REMOVAL} FOR UPDATE`, [d.id]);
+    if (open && (open.kind === kind || open.status !== "awaiting_signature")) return getOwnerAction(tx, user, open.id);
+    if (open) await tx.query("UPDATE owner_actions SET status = 'cancelled', updated_at = now() WHERE id = $1", [open.id]);
     const id = newId("act");
-    await tx.query("INSERT INTO owner_actions (id, wallet_id, delegation_id, kind) VALUES ($1, $2, $3, 'revoke_agent')", [id, walletId, d.id]);
-    await audit(tx, { projectId: user.projectId, walletId, type: "delegation.revocation_requested", actor: { type: "user", id: user.userId }, data: { delegationId: d.id } });
+    // A disabled policy has no role on-chain any more, so there is nothing left to sign.
+    const done = d.status === "disabled";
+    await tx.query("INSERT INTO owner_actions (id, wallet_id, delegation_id, kind, status) VALUES ($1, $2, $3, $4, $5)", [id, walletId, d.id, kind, done ? "confirmed" : "awaiting_signature"]);
+    if (done) await tx.query("UPDATE delegations SET status = 'revoked', updated_at = now() WHERE id = $1", [d.id]);
+    const type = done ? "delegation.revoked" : kind === "revoke_agent" ? "delegation.revocation_requested" : "policy.disable_requested";
+    await audit(tx, { projectId: user.projectId, walletId, type, actor: { type: "user", id: user.userId }, data: { delegationId: d.id } });
     return getOwnerAction(tx, user, id);
   });
 }
@@ -115,6 +143,9 @@ async function actionRow(q: Queryable, user: User, id: string, lock = "") {
 }
 export const getOwnerAction = async (q: Queryable, user: User, id: string) => actionView(await actionRow(q, user, id));
 
+/** The kinds that give access. The others take it away. */
+export const installs = (kind: ActionKind) => kind === "link_agent" || kind === "install_policy";
+
 const wrongStatus = () => conflict("owner_action_wrong_status", "This action was already signed, finished or cancelled.");
 export const serializeSafeTx = (tx: SafeTx) => Object.fromEntries(Object.entries(tx).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
 export const parseSafeTx = (json: any): SafeTx => ({ ...json, ...Object.fromEntries(["value", "safeTxGas", "baseGas", "gasPrice", "nonce"].map((k) => [k, BigInt(json[k])])) });
@@ -125,20 +156,21 @@ export async function prepareOwnerAction(db: Db, chain: PublicClient, user: User
   if (action.status !== "awaiting_signature") throw wrongStatus();
   const wallet = await findWallet(db, user, action.wallet_id);
   const { rows: [d] } = await db.query(`${DELEGATION} WHERE d.id = $1`, [action.delegation_id]);
-  const { rows: [active] } = await db.query(`${DELEGATION} WHERE d.wallet_id = $1 AND ${REVOCABLE} AND d.id <> $2 ORDER BY d.status = 'active' DESC, d.role_number DESC LIMIT 1`, [wallet.id, d.id]);
-  if (action.kind === "link_agent" && d.expires_at.getTime() < Date.now()) throw conflict("delegation_expired", "The chosen end time has passed. Cancel this and start again.");
+  const { rows: earlier } = await db.query(`${DELEGATION} WHERE d.wallet_id = $1 AND ${REVOCABLE} AND d.id <> $2 ORDER BY d.status = 'active' DESC, d.created_at DESC`, [wallet.id, d.id]);
+  const removes = earlier.map((r) => ({ kind: r.kind as RoleKind, agent: address(r.signer_address), roleNumber: r.role_number as number }));
+  if (installs(action.kind) && d.expires_at.getTime() < Date.now()) throw conflict("delegation_expired", "The chosen end time has passed. Cancel this and start again.");
   const base = forProbe(wallet, d);
-  const [safe, roles] = await fromChain(() => Promise.all([readSafe(chain, base.safe), readRoles(chain, base.chainId, base.safe)]));
+  const [safe, roles, allowances] = await fromChain(() => Promise.all([readSafe(chain, base.safe), readRoles(chain, base.chainId, base.safe), readAllowances(chain, base.chainId, base.safe)]));
   const problems = safeProblems(base.chainId, base.safe, base.owner, safe);
   if (!safe.deployed || problems.length || (roles.deployed && !roles.controlledBySafe)) {
     throw conflict("wallet_unexpected_state", `The wallet on-chain is not in the expected state (${problems.join(", ") || "roles_not_controlled_by_safe"}).`);
   }
-  const tx = action.kind === "revoke_agent" ? encodeRevokeAgent(base, safe.nonce) : encodeLinkAgent({
-    ...base, expiresAt: unix(d.expires_at), rolesDeployed: roles.deployed, moduleEnabled: safe.modules.length > 0,
-    ...(active ? { replaces: { agent: address(active.signer_address), roleNumber: active.role_number } } : {}),
-  }, safe.nonce);
+  const setup = { rolesDeployed: roles.deployed, moduleEnabled: safe.modules.length > 0 };
+  const tx = !installs(action.kind) ? encodeRevokeAgent(base, safe.nonce)
+    : d.rules ? encodeInstallPolicy({ ...base, ...setup, version: d.role_number, policy: compilePolicy(base.chainId, d.rules), allowances, removes }, safe.nonce)
+    : encodeLinkAgent({ ...base, ...setup, expiresAt: unix(d.expires_at), ...(removes[0] ? { replaces: removes[0] } : {}) }, safe.nonce);
   const safeTxHash = hashTypedData(safeTypedData(base.chainId, base.safe, tx));
-  const saved = await db.query("UPDATE owner_actions SET safe_nonce = $2, safe_tx = $3, safe_tx_hash = $4, updated_at = now() WHERE id = $1 AND status = 'awaiting_signature'",
+  const saved = await db.query("UPDATE owner_actions SET safe_nonce = $2, safe_tx = $3, safe_tx_hash = $4, failure_code = NULL, updated_at = now() WHERE id = $1 AND status = 'awaiting_signature'",
     [id, safe.nonce.toString(), serializeSafeTx(tx), bytes(safeTxHash)]);
   if (!saved.rowCount) throw wrongStatus();
   return { safeTx: serializeSafeTx(tx), safeTxHash, chainId: base.chainId, safeAddress: base.safe };
@@ -164,7 +196,7 @@ export async function signOwnerAction(db: Db, chain: PublicClient, user: User, i
         "UPDATE owner_actions SET status = 'queued', signature = $3, updated_at = now() WHERE id = $1 AND status = 'awaiting_signature' AND safe_tx_hash = $2",
         [id, seen.safe_tx_hash, bytes(normalizeSignature(input.signature))]);
       if (!rowCount) throw conflict("safe_nonce_stale", "The transaction changed. Review and sign it again.");
-      if (seen.kind === "link_agent") await q.query("UPDATE delegations SET status = 'submitted', updated_at = now() WHERE id = $1 AND status = 'awaiting_signature'", [seen.delegation_id]);
+      if (installs(seen.kind)) await q.query("UPDATE delegations SET status = 'submitted', updated_at = now() WHERE id = $1 AND status = 'awaiting_signature'", [seen.delegation_id]);
       await enqueue(q, "owner_action", id);
       await audit(q, { projectId: user.projectId, walletId: wallet.id, type: "owner_action.signed", actor: { type: "user", id: user.userId }, data: { ownerActionId: id, kind: seen.kind, safeTxHash: input.safeTxHash } });
       return getOwnerAction(q, user, id);
@@ -180,7 +212,7 @@ export async function cancelOwnerAction(db: Db, user: User, id: string) {
     const action = await actionRow(tx, user, id, "FOR UPDATE OF o");
     if (action.status !== "awaiting_signature") throw wrongStatus();
     await tx.query("UPDATE owner_actions SET status = 'cancelled', updated_at = now() WHERE id = $1", [id]);
-    if (action.kind === "link_agent") await tx.query("UPDATE delegations SET status = 'cancelled', ended_at = now(), updated_at = now() WHERE id = $1", [action.delegation_id]);
+    if (installs(action.kind)) await tx.query("UPDATE delegations SET status = 'cancelled', ended_at = now(), updated_at = now() WHERE id = $1", [action.delegation_id]);
     await audit(tx, { projectId: user.projectId, walletId: action.wallet_id, type: "owner_action.cancelled", actor: { type: "user", id: user.userId }, data: { ownerActionId: id, kind: action.kind } });
     return getOwnerAction(tx, user, id);
   });
@@ -208,6 +240,7 @@ async function requireOnChainAuthority(chain: PublicClient, wallet: WalletRow, d
 export async function createCheck(db: Db, chain: PublicClient, agent: Agent, walletId: string) {
   const wallet = await findWallet(db, agent, walletId);
   const d = await activeDelegation(db, agent, walletId);
+  if (d.kind !== "link") throw conflict("not_a_link", "This agent has a spending policy. Its payments prove its access.");
   await requireOnChainAuthority(chain, wallet, d);
   const id = newId("chk");
   const check = buildDelegationCheck({ ...forProbe(wallet, d), checkId: id });

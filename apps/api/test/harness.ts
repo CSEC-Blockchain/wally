@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { type Server, createServer } from "node:http";
-import { type SafeTx, safeTypedData } from "@wally/shared";
-import { startFork } from "@wally/shared/testing";
+import { type SafeTx, agentTypedData, getNetwork, safeTypedData } from "@wally/shared";
+import { giveUsdc, startFork } from "@wally/shared/testing";
 import pg from "pg";
 import type { Address, Hex, PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -67,7 +67,7 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
   const { db } = database;
   let ip = 0;
   const app = createApp({ db, chain, config, clientIp: () => `test-${ip++}` });
-  const newWorker = (leaseSeconds?: number) => createWorker({ db, chain, chainId: 84532, relayer: fork.relayer, leaseSeconds });
+  const newWorker = (leaseSeconds?: number) => createWorker({ db, chain, chainId: 84532, relayer: fork.relayer, leaseSeconds, confirmations: 0 });
   await db.query("INSERT INTO relayers (address) VALUES ($1)", [Buffer.from(fork.relayer.address.slice(2), "hex")]);
 
   /** Runs jobs until none are left, ignoring retry delays. */
@@ -111,7 +111,16 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
         const { body } = await as("POST", "/agents", { slug: `agent-${randomBytes(4).toString("hex")}`, name: "Test agent", signerAddress: signer.address });
         const { body: key } = await as("POST", `/agents/${body.id}/api-keys`, { name: "test" });
         const call2 = (method: string, path: string, json?: unknown) => call(method, path, { json, headers: { authorization: `Bearer ${key.secret}`, origin: "" } });
-        return { id: body.id as string, signer, keyId: key.id as string, secret: key.secret as string, as: call2 };
+        /** Asks, signs and submits, as an agent that uses the API does. */
+        const request = (walletId: string, json: object, key2 = randomBytes(8).toString("hex")) =>
+          call("POST", `/wallets/${walletId}/transactions`, { json, headers: { authorization: `Bearer ${key.secret}`, origin: "", "idempotency-key": key2 } });
+        const signPayload = (t: any) => signer.signTypedData(agentTypedData(t.domain.chainId, t.domain.verifyingContract, t.message.data, t.message.salt));
+        const submit = async (walletId: string, json: object) => {
+          const asked = await request(walletId, json);
+          if (asked.body.status !== "awaiting_signature") return asked;
+          return call2("POST", `/transactions/${asked.body.id}/signature`, { signature: await signPayload(asked.body.typedData) });
+        };
+        return { request, signPayload, submit, id: body.id as string, signer, keyId: key.id as string, secret: key.secret as string, as: call2 };
       },
       async sign(actionId: string, signer: Account = owner) {
         const prepared = await as("POST", `/owner-actions/${actionId}/prepare`);
@@ -127,6 +136,18 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
         if (signed.status !== 202) return signed;
         await settle();
         return as("GET", `/wallets/${walletId}/delegation`);
+      },
+      /** Money in both tokens, on the local chain only. */
+      async fund(safe: Address, amount = 1000) {
+        for (const t of Object.values(getNetwork(84532).tokens)) await giveUsdc(fork.client, t.address, safe, BigInt(amount) * 10n ** 6n);
+      },
+      async publish(walletId: string, agentId: string, policy: object) {
+        const res = await as("POST", `/wallets/${walletId}/policies`, { agentId, policy });
+        if (res.status !== 201) return res;
+        const signed = await this.sign(res.body.ownerAction.id);
+        if (signed.status !== 202) return signed;
+        await settle();
+        return as("GET", `/wallets/${walletId}/policies/${res.body.policy.version}`);
       },
       async revoke(walletId: string) {
         const { body } = await as("POST", `/wallets/${walletId}/delegation/revoke`);
