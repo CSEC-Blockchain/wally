@@ -1,12 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { type Address, type Hex, createPublicClient, createTestClient, createWalletClient, http, publicActions, toHex, walletActions } from "viem";
+import { type Address, type Hex, createPublicClient, createTestClient, createWalletClient, http, publicActions, toHex, walletActions, TransactionReceiptNotFoundError } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
 import { type Call, expiryConditionDeployment } from "../src";
 
 const freePort = () => new Promise<number>((resolve) => {
+  if (process.env.FORK_PORT) return resolve(Number(process.env.FORK_PORT));
   const s = createServer().listen(0, () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); });
 });
 
@@ -35,7 +36,13 @@ export async function startFork() {
   /** Sends for real, with a fixed gas limit so that failing calls are mined too. */
   const send = async (call: Call) => {
     const hash = await wallet.sendTransaction({ ...call, gas: 3_000_000n });
-    return client.waitForTransactionReceipt({ hash });
+    // Polls directly. viem's waiter re-checks only when a new block arrives, and here none may ever come.
+    for (let i = 0; i < 400; i++) {
+      const receipt = await client.getTransactionReceipt({ hash }).catch((e) => { if (e instanceof TransactionReceiptNotFoundError) return null; throw e; });
+      if (receipt) return receipt;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`Not mined after 20 seconds: ${hash}`);
   };
   if (!(await client.getCode({ address: (await import("../src")).expiryConditionAddress }))) await send(expiryConditionDeployment);
   return { url, client, send, relayer, stop: () => { child.kill("SIGINT"); /* a clean exit saves the cache */ } };
