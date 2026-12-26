@@ -4,9 +4,14 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "dev": "pnpm --filter @wally/web dev",
+    "dev:api": "pnpm --filter @wally/api dev",
     "build": "pnpm -r build",
-    "lint": "pnpm -r lint",
+    "lint": "scripts/check-repo.sh && pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm test:contracts && pnpm test:shared && pnpm test:api",
+    "test:contracts": "pnpm --filter @wally/contracts test",
+    "test:shared": "pnpm --filter @wally/shared test",
+    "test:api": "pnpm --filter @wally/api test",
+    "test:browser": "pnpm --filter @wally/web test:browser"
   }
 }
