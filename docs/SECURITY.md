@@ -4,7 +4,7 @@ Wally builds on Safe and Zodiac Roles. **That does not make Wally secure.** Safe
 
 Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally software), **Operational** (people and process).
 
-> **Status.** Implemented: wallets, spending policies, agent payments, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Human approvals, webhooks and project keys are still a design, and what is said about them below describes the intention.
+> **Status.** Implemented: wallets, spending policies, agent payments, human approvals, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Approvals have not run on the live network. Webhooks and project keys are still a design, and what is said about them below describes the intention.
 
 ## 1. Trust assumptions
 
@@ -75,7 +75,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | | |
 |---|---|
 | **Scenario** | A look-alike address is added to the allowlist, or an approved recipient is compromised |
-| **Impact** | Loss up to the limits, or a full human-approved amount |
+| **Impact** | Loss up to the limits, including payments the owner approves |
 | **Mitigation** | Allowlist changes need the owner's signature: **On-chain**. Show full addresses, never shortened, when signing; warn when a new address resembles an existing one: **Off-chain**. Verify addresses through a second channel: **Operational** |
 | **Residual** | Wally does not know who controls an address. No sanctions or reputation screening in the MVP |
 
@@ -129,9 +129,9 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | | |
 |---|---|
 | **Scenario** | A flood of requests until the owner signs carelessly; a persuasive `memo`; changing details after review; a stolen browser session |
-| **Impact** | A harmful payment genuinely signed by the owner |
-| **Mitigation** | The signature covers exact recipient and amount, so details cannot change afterwards; a stolen session cannot sign: **On-chain**. At most 5 pending approvals per wallet; `memo` shown as untrusted plain text, away from the amount; recipient status shown first; no "approve all"; 24 h expiry; `approvalMaximum`: **Off-chain** |
-| **Residual** | Human error |
+| **Impact** | A harmful payment genuinely signed by the owner, up to the policy's limits and only to its recipients |
+| **Mitigation** | The signature covers the exact call, wallet, policy version and deadline, so nothing can change afterwards; it works once; it still has to pass the policy; a stolen session cannot sign: **On-chain**. At most 5 waiting requests per wallet; the agent's reason marked as unverified, away from the amount; the browser rebuilds the transaction and compares; no "approve all"; 24 h expiry: **Off-chain** |
+| **Residual** | Human error, and a replaced dashboard (T9) |
 
 ### T12. Spending-limit race conditions
 
@@ -140,7 +140,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | **Scenario** | Many simultaneous requests, or a direct on-chain payment alongside a relayed one, try to exceed the limit |
 | **Impact** | Without protection, overspending |
 | **Mitigation** | The contract checks and reduces the budget in one atomic transaction: **On-chain**. Wallet row lock and reservations avoid needless failures: **Off-chain** |
-| **Residual** | None for overspending within a window. Edges: window boundary (2×), and a payment during a limit change, which cancels the change ([detail](POLICY-ENGINE.md#5-spending-limit-accounting)) |
+| **Residual** | None for overspending within a window, with or without approval. Edges: window boundary (2×), and a payment during a limit change, which cancels the change ([detail](POLICY-ENGINE.md#5-spending-limit-accounting)) |
 
 ### Also considered
 
@@ -161,6 +161,8 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | 4 | **Move the funds out** | Minutes | n/a | n/a |
 
 "Switch off spending" and "Remove agent" do step 1 immediately and then ask for the signature for step 2. Until step 2 confirms, the dashboard says that the agent could still pay on its own, within its limits. Cancelling the request resumes relaying.
+
+Removal through Wally takes away the agent's role and the wallet's approval role together. After a manual `assignRoles` for the agent alone, the approval role remains, but only the owner's signature can use it. `disableModule` ends both.
 
 Step 3 needs the Safe, Roles and agent addresses and the role key, so owners are asked to download these at setup. It must be rehearsed in the building week.
 
@@ -198,6 +200,12 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 |---|---|
 | Only the owner's signature changes owners, modules or roles | **On-chain** |
 | The agent can act only within its policy, and not at all after its end, disabling or removal | **On-chain** |
+| The agent cannot go above what it may do alone, however it submits or splits a payment | **On-chain** |
+| Only an owner-signed Safe transaction can use the approval role. A status in the database cannot | **On-chain** |
+| An approval covers one exact call, works once and ends at its deadline | **On-chain** (Safe signature and nonce, `ApprovalCheck`) |
+| An approved payment stays within the policy and uses its budgets | **On-chain** |
+| A new policy version or a removal ends every approval signed before it | **On-chain** (nonce and role) |
+| Requests cannot be edited, and their status cannot skip a step | Off-chain, database permissions and trigger |
 | A limit change cannot refill a budget by accident | **On-chain** (`BudgetCheck`) |
 | Two requests cannot reserve the same money | Off-chain, wallet row lock |
 | A payment counts as paid only if its exact transfer is in the receipt | Off-chain, worker |
@@ -209,7 +217,13 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 
 **Known gaps**
 
-- **Fixed windows.** Up to twice a limit can be spent around a refill.
+- **Fixed windows.** Up to twice a limit can be spent around a refill. This includes what the agent may spend a day without approval.
+- **Rejecting is final only above what the agent may do alone.** If it asked about a payment it could make by itself, it still can.
+- **A signed approval cannot be taken back at once.** Wally stops sending it, but anyone who already has the signature could use it for up to 30 minutes, for that one payment. Any other transaction of the Safe voids it. The dashboard says so.
+- **An agent can use up the budget first.** The approved payment then fails. Nothing is overspent.
+- **An approval shows which agent asked, not who.** The chain records the agent and request, but the request came in with an API key. Someone who steals the key can ask in the agent's name, and cannot approve or pay.
+- **Disabling an agent in Wally is not on-chain.** It cancels its requests and stops relaying. Only switching off or removing ends its access.
+- **There is another way to use the approval role.** Roles also accepts a message signed by the owner for the Safe, and that has no deadline. It needs the owner's key and stays within the policy. Wally never asks for one, so an owner should refuse any request to sign such a message.
 - **Approved contracts are outside the limits.** The policy decides which method runs, not what it does.
 - **Signed payments have no deadline.** A failed one can still go through while its policy version is in force, within the limits. A new version, disabling or removal ends it. The dashboard marks these.
 - **Direct payments appear late.** The scanner reads the public RPC in ranges of 200 blocks. If the worker is off, history and warnings wait until it catches up. The limits do not depend on it.

@@ -2,7 +2,7 @@
 
 PostgreSQL. The database stores intent, decisions and history. It is never the authority on balances or permissions ([ARCHITECTURE §2](ARCHITECTURE.md#2-component-responsibilities)).
 
-> **Phases 1 and 2** implement the tables in `apps/api/migrations`, which take precedence. Differences from the design below:
+> **Phases 1 to 3** implement the tables in `apps/api/migrations`, which take precedence. Differences from the design below:
 >
 > - A wallet no longer needs an agent. `delegations` links one agent to one wallet with a role number, an expiry and its own status. Partial unique indexes allow one active and one pending link per wallet and per agent.
 > - `wallets.status` covers deployment only. Wallets also store the idempotency key and the last on-chain problem found.
@@ -12,7 +12,11 @@ PostgreSQL. The database stores intent, decisions and history. It is never the a
 > - `delegations.rules_changed_at` is set when the chain shows a change that did not come from Wally.
 > - `chain_cursors` holds one row per chain. The scanner re-reads the last 20 blocks on every pass. Raw events are not stored.
 > - The wallet lock is held while the chain is read, unlike §4 below. It is slower, but two decisions can never use the same numbers.
-> - `approval_requests` and webhooks do not exist yet.
+> - `approval_requests` is called `approvals`. Each row has the exact call, its hash, the agent's reason, the expiry, the decision, the signed deadline and the Safe transaction hash. A trigger refuses any status change outside [the lifecycle](TRANSACTIONS.md#2a-approvals) and any change to a decision. At most one identical request can be open.
+> - `owner_actions.kind` has `approve_transaction`, with `approval_id` and `valid_until`. Approvals share the rule of one signed action per wallet at a time.
+> - The application can update only the progress columns of `transactions` and `approvals`. What was requested can never change.
+> - Locks are always taken in the order wallet, approval, owner action.
+> - Webhooks do not exist yet.
 > - The application connects as a member of `wally_app`, which cannot update or delete audit events, or delete any wallet record.
 
 ## 1. Entity relationships
@@ -32,9 +36,9 @@ erDiagram
     wallets ||--o{ transactions : records
     agents ||--o{ transactions : requests
     policies ||--o{ transactions : "decided under"
-    transactions ||--o| approval_requests : "may need"
+    transactions ||--o| approvals : "may need"
     wallets ||--o{ owner_actions : "signed for"
-    approval_requests |o--o{ owner_actions : "carried out by"
+    approvals |o--o{ owner_actions : "carried out by"
     transactions ||--o{ chain_submissions : "attempted as"
     owner_actions ||--o{ chain_submissions : "attempted as"
     webhooks ||--o{ webhook_deliveries : sends
@@ -82,8 +86,8 @@ A globally unique `signer_address` ensures one leaked signer key affects only on
 | Table | Columns | Constraints |
 |---|---|---|
 | `transactions` | `id`, `wallet_id`, `agent_id` null, `path`, `to_address`, `token_address`, `amount`, `memo`, `status`, `idempotency_key` null, `request_hash` null, `policy_id` null, `decision` jsonb null, `role_key` null, `payload_hash` null, `signature` null, `signature_live`, `failure_code`, `chain_tx_hash` null, `log_index` null, `signature_expires_at`, `confirmed_at`, `finalized_at` | `UNIQUE(agent_id, idempotency_key)`, `UNIQUE(payload_hash)`, `UNIQUE(chain_tx_hash, log_index)`, `CHECK (amount > 0)` |
-| `approval_requests` | `id`, `transaction_id`, `status`, `expires_at`, `decided_by` null, `decided_at`, `decision_note` | `UNIQUE(transaction_id)` |
-| `owner_actions` | `id`, `wallet_id`, `kind`, `status`, `approval_request_id` null, `policy_id` null, `safe_nonce` null, `safe_tx` jsonb, `safe_tx_hash` null, `signature` null, `failure_code` | `UNIQUE(safe_tx_hash)`; one in flight per wallet, §4 |
+| `approvals` | `id`, `transaction_id`, `status`, `expires_at`, `decided_by` null, `decided_at`, `decision_note` | `UNIQUE(transaction_id)` |
+| `owner_actions` | `id`, `wallet_id`, `kind`, `status`, `approval_id` null, `policy_id` null, `safe_nonce` null, `safe_tx` jsonb, `safe_tx_hash` null, `signature` null, `failure_code` | `UNIQUE(safe_tx_hash)`; one in flight per wallet, §4 |
 | `chain_submissions` | `id`, `transaction_id` null, `owner_action_id` null, `purpose`, `relayer_address`, `relayer_nonce`, `tx_hash`, `raw_tx`, `status`, `block_number`, `block_hash`, `gas_used`, `revert_data` | `UNIQUE(tx_hash)` |
 
 `chain_submissions.purpose` is `payment`, `owner_action` or `deploy_safe`. An owner-approved payment is linked through its owner action. Several rows can share a `relayer_nonce`, because a fee replacement reuses it.
@@ -150,7 +154,7 @@ Read the chain **before** taking the lock, so a slow RPC never blocks other requ
 | `transactions (wallet_id, created_at DESC)` | History view |
 | `transactions (status) WHERE status IN ('awaiting_signature','queued','submitted')` | Worker loops, reservations |
 | `transactions (payload_hash) WHERE signature_live` | Late-execution detection |
-| `approval_requests (expires_at) WHERE status = 'pending'` | Inbox, expiry |
+| `approvals (expires_at) WHERE status = 'PENDING'` | Inbox, expiry |
 | `jobs (run_at)` | Queue polling with `FOR UPDATE SKIP LOCKED`; includes jobs whose lock has lapsed |
 | `webhook_deliveries (next_attempt_at) WHERE status = 'pending'` | Retries |
 | `audit_events (wallet_id, created_at DESC)` | Audit view |

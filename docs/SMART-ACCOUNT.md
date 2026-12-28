@@ -38,6 +38,8 @@ Base Sepolia, chain ID **84532**. Code presence at each address was checked by R
 | EURC (6 decimals, [listed by Circle](https://developers.circle.com/stablecoins/eurc-contract-addresses)) | `0x808456652fdb597867f38412077A9182bf77359F` |
 | Wally budget check | `0x18852142BD3d28C0Ed2594098c99319707a022bd` ([deployment](https://sepolia.basescan.org/tx/0x01968f5a2d670b552beee2cce3636e2f1071773935e245064431f60f4e9b81ee), 2026-12-26) |
 
+| Wally approval check | `0x374f7A1022820cE06EF3F5B7027Daba700122bC9`. **Not deployed yet**: the address follows from its code |
+
 The code uses these from one place, `packages/shared/src/chain.ts`, together with the expected code hash of each. The API and worker refuse to start if the chain ID or any hash differs. The four Safe hashes match those Safe publishes. The Roles mastercopy's source is not verified on the Base Sepolia explorer, so its hash proves only that the code has not changed since we recorded it.
 
 > **Never use Roles 2.1.0 at `0x9646fDAD06d3e24444381f44362a3B0eB343D337`.** It is also deployed on Base Sepolia, still appears in older material, and has a critical authentication bypass (§9). CI must fail if this address appears in code.
@@ -60,7 +62,8 @@ flowchart LR
 | Safe modules | Exactly one: the wallet's Roles instance | Any other module is an incident |
 | Roles owner | The Safe itself | Policy changes need the human's signature |
 | Roles avatar and target | The Safe | The role acts only on this wallet |
-| Role members | Exactly one: the agent's address | One agent per wallet |
+| Members of the agent's role | Exactly one: the agent's address | One agent per wallet |
+| Members of the approval role | Exactly one: the Safe itself | Only a transaction the owner signed can use it |
 | Transaction unwrappers | None registered | Batched calls are refused rather than parsed |
 
 The agent address must have **no contract code** when registered. The 2.1.0 exploit only affected contract members, so using plain accounts adds a second layer of protection. An EIP-7702 delegation counts as code and is refused.
@@ -69,11 +72,18 @@ The **owner** may have an EIP-7702 delegation, because some wallet apps add one 
 
 ## 5. Permission model
 
-Each policy version maps to one role. It permits `transfer(address,uint256)` on each approved token and the approved methods of approved contracts, with no ETH value and no delegatecall. The rules an owner can set are in [POLICY-ENGINE §3](POLICY-ENGINE.md#3-policy-schema).
+Each policy version has a role for the agent, and a second one for approved transactions if anything in the policy needs approval:
+
+| Role | Member | Token transfers | Contracts |
+|---|---|---|---|
+| `agent-v<n>` | The agent | Up to the limits without approval, if set, otherwise the normal limits | Those that need no approval |
+| `approved-v<n>` | The Safe | Up to the normal limits | Those that need approval |
+
+Both have the same recipients and end date, and use the same daily, weekly and monthly budgets. A role permits `transfer(address,uint256)` on each approved token and the approved methods of approved contracts, with no ETH value and no delegatecall. The rules an owner can set are in [POLICY-ENGINE §3](POLICY-ENGINE.md#3-policy-schema).
 
 **Role key.** `bytes32("agent-v<version>")`. A new policy version always gets a **new role key**, because the key is part of what the agent signs. Rotating it invalidates every earlier signed payload in one step.
 
-**Budget keys.** `bytes32("USDC-daily")`, `USDC-weekly`, `EURC-monthly` and so on, stable across versions so that spending carries over.
+**Budget keys.** `bytes32("USDC-daily")`, `USDC-weekly`, `EURC-monthly` and so on, stable across versions so that spending carries over. `USDC-alone` is the daily budget without approval, and only the agent's role uses it. If the owner allows nothing without approval, the agent's role gets a payment limit of zero and no such budget, because Roles treats a budget with a limit of zero as having none.
 
 **Condition tree** for a token transfer:
 
@@ -118,6 +128,10 @@ It can only *deny*. If it were broken in the permissive direction, all other lim
 
 `setAllowance` overwrites the remaining balance and nothing in Safe or Roles can make that depend on the current value. `BudgetCheck.check(roles, key, expectedBalance, expectedTimestamp)` is a view function that reverts unless the stored allowance is exactly what the owner saw. It is a step in the owner's batch, so either everything applies or nothing does. It has no owner, storage, upgrade path or token access, and is only included when a limit that already exists changes. See [POLICY-ENGINE §5](POLICY-ENGINE.md#5-spending-limit-accounting).
 
+### Approval check
+
+`ApprovalCheck.check(request, agent, policyVersion, deadline)` reverts from the deadline on, and otherwise emits `ApprovalUsed` with the calling wallet. It is the first step of every approval, because a Safe signature has no end date. It has no owner, storage, upgrade path or token access. Anyone can call it, so the event counts only when it comes from the Safe in the same transaction as the payment.
+
 ## 6. Wallet setup
 
 1. **Relayer deploys the Safe** with `createProxyWithNonce`: owners `[human]`, threshold 1, no module setup call, no payment.
@@ -157,7 +171,14 @@ The Roles contract recovers the signer, requires it to be an enabled member, and
 
 ### Human-approved payment
 
-A standard Safe transaction, `USDC.transfer(to, amount)`, signed by the owner as EIP-712 `SafeTx` and submitted by the relayer with `gasPrice = 0`. It does not touch the Roles contract, so **it does not reduce the agent's periodic budget**.
+One Safe transaction, signed by the owner as EIP-712 `SafeTx` and submitted by the relayer with `gasPrice = 0`. It is a delegatecall to `MultiSendCallOnly` with two steps that succeed or fail together:
+
+| # | Target | Call |
+|---|---|---|
+| 1 | ApprovalCheck | `check(keccak256("wally:approval:" ++ approvalId), agent, policyVersion, deadline)` |
+| 2 | Roles | `execTransactionWithRole(target, 0, call, 0, "approved-v<n>", true)` |
+
+The call goes through the same conditions as the agent's own payments, so it **reduces the same budgets** and cannot leave the policy. If it fails, the Safe's nonce stays unused, and the same signature can be tried again until the deadline.
 
 ### Revert reasons the backend must decode
 
@@ -259,7 +280,19 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 
 **Tested on the fork but not live:** limits refilling, a policy reaching its end date, approved contract methods, and a payment landing during a limit change.
 
-**Still not verified:** wallet-app signing screens (A2), and audit coverage of the exact deployed bytecode.
+**Phase 3** (2026-12-28) ran approvals on a **local fork** only. Nothing was sent to the live network, and `ApprovalCheck` is not deployed there. 16 fork tests call the contracts directly, without Wally's API.
+
+| Behaviour, contracts called directly | Result |
+|---|---|
+| Owner approves a payment above what the agent may do alone | Paid once, and the shared budgets fall |
+| The same approval again; after its deadline; after a new version or a removal | Reverts |
+| Amount, recipient, ETH value, call type, version or deadline changed after signing | Reverts |
+| Agent pays above its own limit, splits past its daily limit, uses the approval role or signs the approval | Reverts |
+| Owner approves over a limit or to an unapproved recipient | Reverts |
+| Agent calls a contract that needs approval | Reverts. With approval it runs |
+| Gas on the fork | Approved payment about 211k; largest policy about 7.35M, under the relayer's cap of 8M |
+
+**Still not verified:** approvals on the live network, wallet-app signing screens (A2), and audit coverage of the exact deployed bytecode.
 
 ## 11. The Phase 1 role: link only
 

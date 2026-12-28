@@ -2,9 +2,10 @@
 
 A **transaction** here is one payment *intent*. It may produce zero, one or several on-chain attempts, but it must move money **at most once**.
 
-> **Phase 2** implements the agent path. Differences from the design below:
+> **Phases 2 and 3** implement the agent path and approvals. Differences from the design below:
 >
-> - No approvals, so no `pending_approval` or `declined`. `path` is called `source`: `api` or `direct`.
+> - Approvals follow [§2a](#2a-approvals). `pending_approval` is called `awaiting_approval`, and `declined` is `rejected`, with the owner's decision in the approval. There are also `cancelled` requests.
+> - `path` is called `source`: `api` or `direct`.
 > - `failed → confirmed` and `expired → confirmed` happen when the scanner finds the signed payload executed later.
 > - A stored signature is kept when a payment fails and `signatureLive` is `true` whenever one exists, because the agent may have kept its own copy.
 > - `confirmed` needs a successful receipt, `HashExecuted` with the expected hash and, for a transfer, the exact `Transfer` event.
@@ -32,7 +33,6 @@ stateDiagram-v2
     submitted --> confirmed: success verified
     submitted --> failed: reverted on-chain
     submitted --> submitted: replaced with higher fee
-    queued --> pending_approval: Safe nonce went stale
 
     confirmed --> submitted: block reorganised away
     failed --> confirmed: late execution detected
@@ -72,6 +72,39 @@ Each transaction also has a `path`: `agent` (through Roles), `owner` (through a 
 
 Steps 3 and 4 commit together with the budget reservation, so a crash cannot leave one without the other.
 
+## 2a. Approvals
+
+A request that the policy permits only with the owner's signature is stored as a transaction with the outcome `REQUIRES_APPROVAL`, together with one row in `approvals`. The database refuses every step that is not in this table, whichever code asks for it.
+
+| From | To | Trigger |
+|---|---|---|
+| New | `PENDING` | The agent's request, after every other check passed |
+| `PENDING` | `APPROVED` | A valid owner signature over the exact prepared transaction, checked against the on-chain owner |
+| `PENDING` | `REJECTED` | The signed-in owner. Needs no wallet signature, because nothing moves |
+| `PENDING` | `EXPIRED` | Nobody decided in time: 24 hours unless the agent asked for 10 minutes to 7 days, and never beyond the policy |
+| `PENDING` | `CANCELLED` | The agent withdraws it, the policy changes, or the agent is disabled or removed |
+| `APPROVED` | `EXECUTING` | The worker, after a successful simulation, just before sending |
+| `APPROVED` | `EXPIRED` | The signed deadline passed before sending |
+| `APPROVED` | `CANCELLED` | The owner stops it, access is being removed, or the wallet's nonce was used elsewhere |
+| `APPROVED` | `FAILED` | The contracts would refuse it now, for example because the budget is used up |
+| `EXECUTING` | `EXECUTED` | The receipt shows success, the expected Safe hash, the approval event and, for a transfer, the exact payment |
+| `EXECUTING` | `FAILED` | The transaction reverted, or the receipt does not match |
+| `APPROVED`, `FAILED`, `CANCELLED`, `EXPIRED` | `EXECUTED` | The scanner finds on-chain that the signed transaction ran |
+
+The agent sees this as the transaction's status:
+
+| Approval | Transaction status |
+|---|---|
+| `PENDING`, `APPROVED`, `EXECUTING`, `EXECUTED` | `awaiting_approval`, `queued`, `submitted`, `confirmed` |
+| `REJECTED`, `EXPIRED`, `CANCELLED`, `FAILED` | `rejected`, `expired`, `cancelled`, `failed` |
+
+- **Changed transactions need a new approval.** A stored request cannot be edited, and the API builds the transaction from it again before accepting a signature.
+- **The deadline** is inside what the owner signs: the earlier of the request's expiry and 30 minutes after it was prepared.
+- **One signed action at a time.** Other requests stay `PENDING` until it finishes. If the Safe's nonce moves before the owner signs, they sign again. If it moves afterwards, the approval is void and the agent has to ask again.
+- **Failure is final.** The worker only ever resends the same signed bytes. A new payment needs a new request.
+- **Stopping after signing.** Wally deletes its copy of the signature and never sends it. Anyone who already has it could still use it until the deadline, unless the Safe makes another transaction first. `signatureLive` says so.
+- **Duplicates.** The same idempotency key returns the same request. An identical request is refused while another is open.
+
 ## 3. Idempotency and duplicates
 
 Three independent layers:
@@ -90,7 +123,7 @@ Layer 3 holds even if the backend misbehaves. Layer 1 is what stops an agent tha
 | Safe nonce | One wallet, owner-signed transactions only | Safe contract | Read from chain when the owner is about to sign |
 | Agent payload salt | One transaction | Derived | Unordered, so agent payments never block each other |
 
-**Safe nonces are strictly sequential.** If two owner actions are signed with the same nonce, only one can execute. So the nonce is fixed at signing time, not when the request appears, and only one owner action per wallet may be in flight. Others wait in the inbox. If the owner uses their Safe elsewhere, a signed action may become stale. The owner action then fails with `safe_nonce_stale`, the transaction and its approval request return to `pending_approval` and `pending`, and the owner signs again.
+**Safe nonces are strictly sequential.** If two owner actions are signed with the same nonce, only one can execute. So the nonce is fixed at signing time, not when the request appears, and only one owner action per wallet may be in flight. Others wait in the inbox. If the owner uses their Safe elsewhere, a signed action may become stale. The owner action then fails, and the owner signs a new one. A signed approval is cancelled instead (`nonce_used`), because the agent has to ask again.
 
 ## 5. Signed payloads stay live
 

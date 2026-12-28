@@ -1,6 +1,6 @@
 # Wally: Product Requirements
 
-**Status:** product specification from Phase 0. Wallets and spending policies are built on the test network; approvals, the SDK and webhooks are not. See the [build plan](BUILD-PLAN.md).
+**Status:** product specification from Phase 0. Wallets and spending policies are built and verified on the test network. Human approvals are built and tested on a local copy of it. The SDK and webhooks are not built. See the [build plan](BUILD-PLAN.md).
 **Reading order:** PRD → [ARCHITECTURE](ARCHITECTURE.md) → [SMART-ACCOUNT](SMART-ACCOUNT.md) → [POLICY-ENGINE](POLICY-ENGINE.md) → [TRANSACTIONS](TRANSACTIONS.md) → [API](API.md) → [SDK](SDK.md) → [DATA-MODEL](DATA-MODEL.md) → [SECURITY](SECURITY.md) → [BUILD-PLAN](BUILD-PLAN.md). Rationale and open questions are in [DECISIONS](DECISIONS.md).
 
 ## 1. Vision and positioning
@@ -83,7 +83,7 @@ Priority **M** = must ship for the demo, **S** = should, cut first if late.
 | FR-7 | Policy expiry is enforced on-chain | M |
 | FR-8 | An agent can request a USDC transfer and gets `allow`, `require_approval` or `reject` with reasons | M |
 | FR-9 | Allowed payments execute without human action | M |
-| FR-10 | Payments routed to approval execute only with the owner's signature | M |
+| FR-10 | Payments routed to approval execute only with the owner's signature, and only within the policy's limits, recipients and end date | M |
 | FR-11 | The owner can decline an approval request | M |
 | FR-12 | The dashboard shows each transaction, its decision, reasons, status and explorer link | M |
 | FR-13 | The owner can pause Wally-relayed payments immediately | M |
@@ -116,7 +116,7 @@ NFR-4 and NFR-5 are targets to measure in Phase 1, not observed results.
 
 **J2. Routine payment.** The agent asks to pay 3 USDC to an approved address. It is allowed, signed by the agent's key, executed and shown as confirmed.
 
-**J3. Exception.** The agent asks to pay 8 USDC against a 5 USDC limit. The owner sees amount, recipient and reason, then signs or declines. The agent learns the outcome.
+**J3. Exception.** The policy lets the agent pay up to 5 USDC alone and up to 10 USDC with approval. The agent asks to pay 8 USDC. The owner sees the exact amount, recipient and reason, then signs or rejects. The agent learns the outcome. A request for 12 USDC is refused outright: the owner would have to change the policy first.
 
 **J4. Rogue agent.** Someone holding the agent's key skips Wally and calls the contract directly for 8 USDC. The chain reverts it.
 

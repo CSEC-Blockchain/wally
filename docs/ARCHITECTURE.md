@@ -27,7 +27,7 @@ flowchart TB
     subgraph Chain["Base Sepolia"]
         ROLES[Roles Modifier v2.1.1<br/>agent limits]
         SAFE[Safe v1.4.1<br/>holds the tokens]
-        EXP[Expiry condition and budget check<br/>Wally's own contracts]
+        EXP[Expiry, budget and approval checks<br/>Wally's own contracts]
         USDC[USDC, EURC]
         ROLES -- checks expiry --> EXP
         ROLES -- execTransactionFromModule --> SAFE
@@ -40,7 +40,7 @@ flowchart TB
     WRK -- "reads receipts and events" --> Chain
 ```
 
-> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is still a design.
+> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is built, but has not run on the live network, because its deadline contract is not deployed there.
 
 The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services.
 
@@ -56,6 +56,7 @@ The API and worker are **one deployable Node service** with two entry points, sh
 | **Safe** | Holds funds; executes only owner-signed transactions or calls from an enabled module | Know about agents |
 | **Roles Modifier** | Decides whether an agent-signed call is inside its role | Hold funds |
 | **Expiry condition** | Answers "is the policy still in date?" | Store anything |
+| **Approval check** | Cancels an approval after its deadline, records which request it was | Store anything, authorise anything |
 
 **Source of truth:** the chain, for ownership, permissions, budget and balances. The database, for intent, reasons and history. When they disagree, the chain wins and the database is repaired ([TRANSACTIONS §9](TRANSACTIONS.md#9-monitoring-and-reconciliation)).
 
@@ -139,38 +140,43 @@ The agent signs only *after* an `allow` decision. This matters because a signed 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as SDK
+    participant G as Agent
     participant A as API
     participant W as Dashboard
     actor H as Owner
     participant R as Worker (relayer)
     participant F as Safe
-    participant U as USDC
+    participant C as ApprovalCheck
+    participant M as Roles
 
-    S->>A: POST /v1/transactions (over the limit)
-    A->>A: Decision = require_approval
-    A-->>S: "pending_approval" + reasons
-    A-->>W: Appears in approval inbox
-    H->>W: Review amount, recipient, reasons
+    G->>A: POST /wallets/{id}/transactions
+    A->>A: Within the policy, but above what the agent may do alone
+    A-->>G: "awaiting_approval" + reasons + approvalId
+    A-->>W: Listed for the owner
+    H->>W: Review the exact transaction
     alt Owner approves
-        W->>A: POST /v1/approvals/{id}/approve
-        W->>A: POST /v1/owner-actions/{id}/prepare
+        W->>A: POST /approvals/{id}/prepare
+        A->>A: Evaluate again, simulate, set the deadline
         A-->>W: Safe transaction with current nonce
+        W->>W: Rebuild it from the request and compare
         H->>W: Sign in own wallet app
-        W->>A: POST signature
-        R->>F: execTransaction(transfer, owner signature)
-        F->>F: Verify owner signature
-        F->>U: transfer(to, amount)
-        A-->>S: "confirmed"
-    else Owner declines
-        W->>A: POST /v1/approvals/{id}/reject
-        A-->>S: "declined"
+        W->>A: POST /approvals/{id}/approve
+        R->>F: execTransaction(batch, owner signature)
+        F->>F: Verify owner signature, use up the nonce
+        F->>C: check(request, agent, version, deadline)
+        F->>M: execTransactionWithRole(call, approved-v<n>)
+        M->>M: Recipient, limits, budgets, end date
+        M->>F: transfer(to, amount)
+        A-->>G: "confirmed"
+    else Owner rejects
+        W->>A: POST /approvals/{id}/reject
+        A-->>G: "rejected"
     else No answer in time
-        A-->>S: "expired"
+        A-->>G: "expired"
     end
 ```
 
-Approval does not "unlock" the agent. It is a separate payment authorised by the owner, which bypasses the Roles contract entirely. There is therefore no approval flag for an attacker to flip.
+Approval does not unlock the agent, and the agent never receives it. It is one exact transaction, signed by the owner, that still has to pass the policy in the Roles contract. The status in the database only tells the worker to send it: setting it to approved without the signature moves nothing. Decision [D5](DECISIONS.md#d5-human-approval-mechanism) explains the choice.
 
 ### 4.4 Data and event flow
 
