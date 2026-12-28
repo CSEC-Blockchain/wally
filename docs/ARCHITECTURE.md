@@ -40,7 +40,7 @@ flowchart TB
     WRK -- "reads receipts and events" --> Chain
 ```
 
-> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is built and its deadline contract is deployed, but no approval has run on the live network yet.
+> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is built, and one approved payment has run on the live network.
 
 The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services.
 

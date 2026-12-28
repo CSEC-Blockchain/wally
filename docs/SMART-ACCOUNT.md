@@ -280,7 +280,7 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 
 **Tested on the fork but not live:** limits refilling, a policy reaching its end date, approved contract methods, and a payment landing during a limit change.
 
-**Phase 3** (2026-12-28) ran approvals on a **local fork** only. `ApprovalCheck` is [deployed on Base Sepolia](https://sepolia.basescan.org/tx/0x01b46f4b1909a659c7aa7ace9277ed225c2decd10bb42ee3ee883707506b3c24) (107,192 gas) with the expected code, but no approval has run there yet. 16 fork tests call the contracts directly, without Wally's API.
+**Phase 3** (2026-12-28) ran approvals first on a **local fork**. 16 fork tests call the contracts directly, without Wally's API.
 
 | Behaviour, contracts called directly | Result |
 |---|---|
@@ -292,7 +292,19 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 | Agent calls a contract that needs approval | Reverts. With approval it runs |
 | Gas on the fork | Approved payment about 211k; largest policy about 7.35M, under the relayer's cap of 8M |
 
-**Still not verified:** approvals on the live network, wallet-app signing screens (A2), and audit coverage of the exact deployed bytecode.
+**Phase 3, live** (2026-12-28): all 32 checks passed on Base Sepolia, with one approved payment in real test USDC. Forbidden calls were signed and run against the live contracts **without being broadcast**, and all were refused: the agent paying above its own limit, using the approval role or signing for the owner; an approval over a limit, to another recipient, changed after signing, used twice, past its deadline, or signed before the agent was removed.
+
+| Live transaction | Gas |
+|---|---|
+| [Deploy `ApprovalCheck`](https://sepolia.basescan.org/tx/0x01b46f4b1909a659c7aa7ace9277ed225c2decd10bb42ee3ee883707506b3c24) | 107,192 |
+| [Deploy the Safe](https://sepolia.basescan.org/tx/0x72f3e3f52ad3c21fb59ab158cfd1ae9aaf61d57095b500719f916a9ff3c76ce6) | 259,243 |
+| [Owner installs a policy with approvals](https://sepolia.basescan.org/tx/0x00e7c18a793c1c9ec4be6fad886e5ef13ce76d1d1cf13431992c099585532e50) | 1,032,757 |
+| [Approved payment of 2 USDC](https://sepolia.basescan.org/tx/0xb6feb190154dbbcb24c54745d45a069c76a673ed313bf2e5066c049e7a4269ca) | 193,545 |
+| [Owner removes the agent](https://sepolia.basescan.org/tx/0xd8c679002a494ddaacbb73fc87445547695c28a783aa6b26e6d94b09397cba1a) | 94,111 |
+
+**Tested on the fork but not live:** approved contract calls that need approval, and a new policy version ending an approval.
+
+**Still not verified:** wallet-app signing screens (A2), and audit coverage of the exact deployed bytecode.
 
 ## 11. The Phase 1 role: link only
 

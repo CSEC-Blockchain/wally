@@ -17,7 +17,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy, approve larger payments and remove the agent, on the Base Sepolia test network. Approvals have been tested only on a local copy of that network so far. The SDK is not built, and nothing here has been audited.
+> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy, approve larger payments and remove the agent, on the Base Sepolia test network. The SDK is not built, and nothing here has been audited.
 
 ## Why Wally
 
@@ -105,7 +105,7 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Product and technical specification | Complete, open for review |
 | Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
-| Human approvals | Built, and tested with real contract code on a local copy of Base Sepolia. The contract is deployed, but no approval has run on the live network yet |
+| Human approvals | Built, and [verified with a real payment](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
 | Mainnet | Not planned until an external security review is complete |
@@ -158,6 +158,7 @@ The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WA
 | `pnpm test:browser` | The dashboard in a real browser, with the real API behind it |
 | `pnpm --filter @wally/api verify-live` | The whole flow with real transactions on Base Sepolia |
 | `pnpm --filter @wally/api verify-live-policy` | Spending policies with real payments. The relayer's account must hold 4 test USDC and 2 test EURC |
+| `pnpm --filter @wally/api verify-live-approvals` | Human approvals with a real payment. The relayer's account must hold 4 test USDC |
 | `pnpm --filter @wally/api deploy-contracts` | Deploys any of Wally's three contracts if the network lacks them. The API and worker refuse to start without them |
 | `pnpm lint` | Run repository checks and ESLint |
 | `pnpm typecheck` | Check types |
