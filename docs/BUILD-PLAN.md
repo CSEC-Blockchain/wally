@@ -1,6 +1,6 @@
 # Wally: Building Week Plan
 
-> **Progress:** wallet infrastructure (Phase 1) is built and verified on Base Sepolia: the expiry contract, encoders, sign-in, wallet creation, delegation without spending, revocation, API, worker and dashboard. Spending policies and agent payments (Phase 2) are built and verified there too, with real test payments. **Next:** human approvals, the SDK and webhooks. The day-by-day plan below is the original and has not been rescheduled.
+> **Progress:** wallet infrastructure (Phase 1) is built and verified on Base Sepolia: the expiry contract, encoders, sign-in, wallet creation, delegation without spending, revocation, API, worker and dashboard. Spending policies and agent payments (Phase 2) are built and verified there too, with real test payments. Human approvals (Phase 3) are built and tested on a local copy of Base Sepolia, and have not run on the live network. **Next:** deploying the approval contract and a live check, then the SDK and webhooks. The day-by-day plan below is the original and has not been rescheduled.
 
 Five working days, three developers. Requirement and acceptance IDs refer to the [PRD](PRD.md).
 
@@ -129,7 +129,7 @@ If behind, cut in this order and say so in the demo:
 
 ## 8. Demo script
 
-Policy: 5 USDC per payment, 10 per day, one approved recipient, unknown recipients rejected. Wallet funded with 20 USDC.
+Policy: 8 USDC per payment and 15 per day, of which 5 per payment and 10 per day without approval. One approved recipient, unknown recipients rejected. Wallet funded with 20 USDC.
 
 | # | Brief step | Shown live | Expected result |
 |---|---|---|---|
@@ -137,7 +137,7 @@ Policy: 5 USDC per payment, 10 per day, one approved recipient, unknown recipien
 | 2 | Fund it | Send 20 test USDC | Balance appears |
 | 3 | Define policy | Read back from chain in the UI | Matches the form |
 | 4, 5, 6 | Permitted payment | Agent pays 3 | `confirmed`, no human action |
-| 7a | Over the limit | Agent asks for 8 | `pending_approval`; owner signs; `confirmed` |
+| 7a | Above what it may pay alone | Agent asks for 8 | `awaiting_approval`; owner signs; `confirmed` |
 | 7b | Unknown recipient | Agent asks to pay 1 to a stranger | `rejected` |
 | **7c** | **Bypass** | Script uses the agent's key directly, without Wally, for 8 | **Reverted transaction on the explorer** |
 | 8 | Dashboard | History shows every case with reasons | Correct outcomes |

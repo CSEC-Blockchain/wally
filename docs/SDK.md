@@ -56,7 +56,7 @@ const result = await wally.transactions.request({
 
 switch (result.status) {
   case "confirmed":        break; // paid
-  case "pending_approval": break; // a human must decide; check back later
+  case "awaiting_approval": break; // a human must decide; check back later
   case "rejected":         break; // see result.decision.reasons
 }
 ```
@@ -98,7 +98,7 @@ One dependency beyond the platform: `viem` as a peer dependency. No approve, pau
    - derives the salt from the transaction ID and compares it with the response;
    - signs and submits.
 3. Waits up to `waitMs` (default 30,000) for a settled status.
-4. Returns the `Transaction`. It does **not** throw for `rejected`, `declined`, `failed` or `pending_approval`; those are outcomes the agent should reason about.
+4. Returns the `Transaction`. It does **not** throw for `rejected`, `cancelled`, `failed` or `awaiting_approval`; those are outcomes the agent should reason about.
 
 `transactions.wait(id, { until: "confirmed" | "finalized", timeoutMs })` continues waiting later, for example after human approval.
 
@@ -154,7 +154,7 @@ This shape (name, description, schema, function) is common to most tool-calling 
 
 Advice for tool authors:
 - Return the reasons, so the model can explain itself instead of retrying blindly.
-- Tell the model that `pending_approval` is not a failure.
+- Tell the model that `awaiting_approval` is not a failure.
 - `memo` is written by the model and shown to the owner. Treat it as untrusted text; it could be written to persuade.
 
 ## 8. Versioning

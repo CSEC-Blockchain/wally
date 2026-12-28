@@ -17,7 +17,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy and remove it, on the Base Sepolia test network. Human approvals and the SDK are not built, and nothing here has been audited.
+> **Wally is in development.** You can run the wallet service yourself: create a wallet, give an agent a spending policy, approve larger payments and remove the agent, on the Base Sepolia test network. Approvals have been tested only on a local copy of that network so far. The SDK is not built, and nothing here has been audited.
 
 ## Why Wally
 
@@ -34,11 +34,11 @@ Wally is designed to move the limits into the wallet itself. The agent gets its 
 
 ## Capabilities
 
-Human approvals are planned. The rest is built, for the test network only.
+All of these are built, for the test network only.
 
 - **Programmable wallets.** A dedicated stablecoin wallet for each agent, owned by a human.
 - **Spending policies.** Limits per payment, day, week and month in USDC and EURC, approved recipients and contract methods, and an end date.
-- **Human approvals.** Payments beyond the limits wait for the wallet owner's signature.
+- **Human approvals.** Payments above what the agent may make alone wait for the wallet owner's signature. An approval covers one exact transaction, once, and never goes beyond the policy.
 - **Transaction monitoring.** A history of what was requested, what was decided and why.
 - **Revocation.** The owner can switch off or remove an agent on-chain, even if Wally is offline.
 
@@ -48,8 +48,9 @@ Human approvals are planned. The rest is built, for the test network only.
 flowchart LR
     A[AI agent] -- signs a payment --> W[Wally API]
     W -- within policy: relays --> R[Roles contract<br/>checks the limits]
-    W -. over a limit: asks, planned .-> H[Wallet owner]
+    W -- needs approval: asks --> H[Wallet owner]
     H -- signs --> S[Safe wallet<br/>holds the USDC]
+    S -- approved payment --> R
     R -- accepts --> S
     S -- pays --> P[Recipient]
 ```
@@ -57,7 +58,8 @@ flowchart LR
 1. The owner creates a wallet and signs its spending policy.
 2. The agent requests a payment and signs it with its own key.
 3. Wally checks the policy and relays the payment. The contract checks it again before any funds move.
-4. A payment outside the policy is refused, with the reasons. Asking the owner to approve it instead is planned.
+4. If the policy says a payment needs approval, the owner reviews the exact transaction and signs or rejects it. The contract still checks it against the policy.
+5. A payment outside the policy is refused, with the reasons.
 
 Wallets are designed on [Safe](https://safe.global) smart accounts, with limits enforced by the [Zodiac Roles Modifier](https://github.com/zodiaceco/zodiac-modifier-roles-v2). Neither project is affiliated with Wally or has endorsed it.
 
@@ -88,8 +90,8 @@ We separate what a contract will enforce from what our service will only check.
 
 | Enforced by | Covers |
 |---|---|
-| **Contract** | Limits per payment, day, week and month, approved recipients, tokens and contract methods, expiry, revocation |
-| **Owner's signature** | Every policy change |
+| **Contract** | Limits per payment, day, week and month, what the agent may do without approval, when an approval ends, approved recipients, tokens and contract methods, expiry, revocation |
+| **Owner's signature** | Every policy change, and every approved transaction |
 | **Wally's service** | Rate limits, explanations, and stopping payments while a removal waits for the owner's signature |
 
 Limits reduce the damage a compromised agent can do; they do not remove it. An agent can still spend up to its limits, and limits reset at fixed times, so up to twice the daily amount can be spent around a reset. What an approved contract does once called is outside the limits. The full list of risks is in the [threat model](docs/SECURITY.md), and the complete enforcement table is in the [policy engine specification](docs/POLICY-ENGINE.md#2-what-enforces-each-policy).
@@ -103,7 +105,7 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Product and technical specification | Complete, open for review |
 | Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
-| Human approvals | Not started |
+| Human approvals | Built, and tested with real contract code on a local copy of Base Sepolia. Not yet run on the live network, which needs one more contract deployed |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
 | Mainnet | Not planned until an external security review is complete |
@@ -156,7 +158,7 @@ The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WA
 | `pnpm test:browser` | The dashboard in a real browser, with the real API behind it |
 | `pnpm --filter @wally/api verify-live` | The whole flow with real transactions on Base Sepolia |
 | `pnpm --filter @wally/api verify-live-policy` | Spending policies with real payments. The relayer's account must hold 4 test USDC and 2 test EURC |
-| `pnpm --filter @wally/api deploy-contracts` | Deploys Wally's two contracts if the network lacks them. The API and worker refuse to start without them |
+| `pnpm --filter @wally/api deploy-contracts` | Deploys any of Wally's three contracts if the network lacks them. The API and worker refuse to start without them |
 | `pnpm lint` | Run repository checks and ESLint |
 | `pnpm typecheck` | Check types |
 

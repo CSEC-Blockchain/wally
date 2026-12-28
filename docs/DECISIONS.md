@@ -45,13 +45,13 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21
 
 ## D5. Human approval mechanism
 
-- **Decision:** Approval *is* an owner-signed Safe transaction.
-- **Context:** Payments beyond the agent's limits need a human.
-- **Options considered:** Database flag checked by the backend; backend co-signer; temporarily raising the agent's limit; on-chain delay with veto; owner-signed payment.
-- **Selected approach:** Owner-signed payment.
-- **Reasoning:** Nothing in Wally can fake it. Raising the limit would let the agent spend the extra on something else.
-- **Trade-offs:** The owner must have their wallet at hand. Approvals are sequential. They do not count toward the agent's budget. A dishonest dashboard is still a risk.
-- **Open questions:** Q3, Q5.
+- **Decision:** Approval *is* an owner-signed Safe transaction, and it runs **through the policy**, not around it. This replaces the Phase 0 version, in which the owner signed a plain transfer that skipped the Roles contract.
+- **Context:** Some payments need a human. An approval must not become a way past the recipients, limits or end date that the owner set.
+- **Options considered:** Database flag checked by the backend; plain owner transfer (Phase 0); custom condition in Roles; one-time role given to the agent; the owner's own key as role member; custom module or Safe guard; a second role held by the Safe.
+- **Selected approach:** Each policy version has a second role, `approved-v<n>`, whose only member is the Safe itself. The owner signs one batch: a deadline check, then the exact call under that role.
+- **Reasoning:** Nothing in Wally can fake the signature. The Safe nonce makes it work once. Roles applies the same recipients, budgets and end date as for the agent. Conditions in Roles are read-only, so they could not use up an approval. A one-time role takes two transactions and leaves access behind. An owner key as member has no deadline and survives a revocation.
+- **Trade-offs:** The owner must have their wallet at hand. Approvals run one at a time per wallet. A payment beyond the policy needs a new policy version first. Setup costs more gas. A dishonest dashboard is still a risk.
+- **Open questions:** Q5.
 
 ## D6. Agent authentication
 
@@ -167,13 +167,25 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21
 - **Reasoning:** Covers simple uses such as claiming or checking in. Anything more needs rules written for each contract.
 - **Trade-offs:** What the contract does is outside the spending limits. The form says so.
 
+## D22. A separate limit for what the agent does alone
+
+- **Decision:** A token can have `withoutApproval` limits, per payment and per day, below its normal limits. Above them the owner has to approve.
+- **Reasoning:** With a limit per payment only, an agent could split one large payment into small ones and never ask. The daily part closes that, on-chain.
+- **Trade-offs:** One more budget to install and explain. It covers a day only, so a patient agent can still spend that amount every day.
+
+## D23. A deadline contract for approvals
+
+- **Decision:** Add `ApprovalCheck`, a contract with one function that reverts once a deadline has passed and otherwise emits an event. It is the first step of every approval.
+- **Reasoning:** A Safe signature has no end date, and nothing else we use can give it one. Without the contract, expiry of a signed approval would be a promise by Wally's server.
+- **Trade-offs:** One more contract to deploy and review. It has no owner, storage, token access or upgrade path, and can only cancel.
+
 ## Open questions register
 
 | ID | Question | Why it matters | Decide by |
 |---|---|---|---|
 | Q1 | How long will Roles v2 receive security fixes? | Foundation of enforcement | Before mainnet; ask the Zodiac team |
 | Q2 | Can Wally use Roles v3 commercially under its licence? | Migration path | Before mainnet; needs legal advice |
-| Q3 | Should human-approved payments reduce the agent's budget? | Owners may expect it | After first user feedback |
+| Q3 | ~~Should human-approved payments reduce the agent's budget?~~ | **Answered in Phase 3:** yes, they use the same daily, weekly and monthly budgets ([D5](#d5-human-approval-mechanism)) | Closed |
 | Q4 | Will developers accept holding a second secret? | Adoption | During the building week, with 3 outside developers |
 | Q5 | Do owners need mobile or passkey approval? | A desktop wallet slows approvals | After the MVP |
 | Q6 | Who pays gas, and what is the pricing model? | Business viability | Before mainnet |

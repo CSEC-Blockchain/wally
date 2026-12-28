@@ -176,19 +176,33 @@ Validation for signatures: the server rebuilds the payload from its *stored* tra
 
 ### 3.7 Approvals
 
+Implemented. An agent key is refused on `prepare`, `approve` and `reject`.
+
 | Endpoint | Auth | Request | Response | Errors |
 |---|---|---|---|---|
-| `GET /approvals?status=pending` | S | | List | |
-| `GET /approvals/{id}` | S | | `Approval` | |
-| `POST /approvals/{id}/approve` | S (wallet owner) | | `{ ownerActionId }` | 409 `approval_not_pending`, `insufficient_balance` |
-| `POST /approvals/{id}/reject` | S (wallet owner) | `{ reason? }` | `Approval` | 409 `approval_not_pending` |
+| `GET /approvals` | S, A (own) | `?walletId&open=true&limit&cursor` | `{ data, nextCursor }`, newest first | |
+| `GET /approvals/{id}` | S, A (own) | | `Approval` | |
+| `POST /approvals/{id}/prepare` | S (wallet owner) | | `{ safeTx, safeTxHash, chainId, safeAddress, validUntil }` | 409 `approval_wrong_status`, `approval_expired`, `approval_not_possible`, `policy_changed` |
+| `POST /approvals/{id}/approve` | S (wallet owner) | `{ safeTxHash, signature }` | 202 `Approval` | The same, and 409 `approval_changed`, `safe_nonce_stale`, `owner_action_in_progress`, 422 `invalid_signature` |
+| `POST /approvals/{id}/reject` | S (wallet owner) | `{ note? }` | `Approval` | 409 `approval_wrong_status`, `approval_expired` |
+| `POST /approvals/{id}/cancel` | S (wallet owner), A (own, while `PENDING`) | | `Approval` | 409 `approval_wrong_status`, `approval_expired` |
 
 ```ts
-type Approval = { id: string; transactionId: string; status: "pending" | "approved" | "rejected" | "expired";
-                  reasons: { code: string }[]; expiresAt: string; decidedAt: string | null };
+type Approval = {
+  id: string; walletId: string; walletName: string; transactionId: string;
+  agentId: string; agentName: string; agentAddress: Address; policyVersion: number;
+  request: { type: string; token: string | null; to: string | null; amount: string | null };
+  call: { to: Address; data: Hex; value: "0" };          // the exact call, built by the API
+  decision: { outcome: "REQUIRES_APPROVAL"; reasons: { code: string; message: string }[] };
+  reason: string | null;                                 // the agent's own words, unverified
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "EXECUTING" | "EXECUTED" | "FAILED" | "CANCELLED";
+  expiresAt: string; createdAt: string; decidedAt: string | null; note: string | null;
+  signedUntil: string | null; safeTxHash: Hex | null; signatureLive: boolean;
+  failureCode: string | null; txHash: Hex | null; settledAt: string | null;
+};
 ```
 
-`approve` is only a statement of intent that starts the signing flow. The approval becomes `approved`, and the transaction `queued`, **when a valid owner signature arrives**.
+`approve` **is** the owner's signature on that Safe transaction. There is no endpoint that approves without one, and nothing the API stores can replace it. The dashboard rebuilds the transaction from the request and refuses to sign anything else.
 
 ### 3.8 Webhooks
 
@@ -225,7 +239,7 @@ type Approval = { id: string; transactionId: string; status: "pending" | "approv
 
 ## 5. Implemented
 
-**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, approvals, pausing, long-polling and webhooks.
+**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, pausing, long-polling and webhooks. Approvals are in [section 3.7](#37-approvals).
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
@@ -244,13 +258,13 @@ type Approval = { id: string; transactionId: string; status: "pending" | "approv
 | `POST /wallets/{id}/delegation/revoke` | S | Creates the revocation for the owner to sign |
 | `POST /wallets/{id}/delegation/check` | A | Returns the one call the agent must sign to prove its access |
 | `GET /delegation-checks/{id}`, `POST …/signature` | A | Submit that signature once; the worker relays it |
-| `GET /owner-actions/{id}`, `POST …/prepare`, `/signature`, `/cancel` | S | As in section 3.5. Kinds: `link_agent`, `install_policy`, `disable_policy`, `revoke_agent` |
+| `GET /owner-actions/{id}`, `POST …/prepare`, `/signature`, `/cancel` | S | As in section 3.5. Kinds: `link_agent`, `install_policy`, `disable_policy`, `revoke_agent`. Approvals have their own endpoints, and are refused here with 409 `use_approval` |
 | `POST /wallets/{id}/policies` | S | `{ agentId, policy }` with [`PolicyRules`](POLICY-ENGINE.md#3-policy-schema). Creates a version and the owner action to sign. 201 `{ policy, ownerAction }`. 422 `invalid_policy` lists each wrong field in `details.fields` |
 | `GET /wallets/{id}/policies`, `/policies/{version}` | S | Every version. There is no update or delete |
-| `GET /wallets/{id}/policy` | S, A | The version in force, or the one switched off, with live `budgets`: `limit`, `spent`, `reserved`, `available`, `resetsAt` |
+| `GET /wallets/{id}/policy` | S, A | The version in force, or the one switched off, with live `budgets`: `limit`, `spent`, `reserved`, `available`, `resetsAt`. A token that needs approval above some amount also has `withoutApproval` |
 | `POST /wallets/{id}/policy/disable` | S | Stops relaying now, and creates the on-chain removal for the owner to sign |
 | `POST /wallets/{id}/transactions/evaluate` | S, A | A dry run: `{ outcome, reasons, policyVersion }`. Nothing is stored or reserved |
-| `POST /wallets/{id}/transactions` | A | Needs `Idempotency-Key`. Evaluates, records and reserves. 201, or 200 for a repeat. If allowed, returns `typedData` to sign |
+| `POST /wallets/{id}/transactions` | A | Needs `Idempotency-Key`. Evaluates, records and reserves. 201, or 200 for a repeat. If allowed, returns `typedData` to sign. If the owner has to approve, returns `approvalId`. 409 `approval_exists`, `too_many_approvals`; 422 `invalid_expiry` |
 | `POST /transactions/{id}/signature` | A | `{ signature }`, within 5 minutes. 202 |
 | `GET /wallets/{id}/transactions`, `GET /transactions/{id}` | S, A (own) | Payments with their decision, failure and transaction hash |
 
@@ -261,12 +275,19 @@ type DelegationStatus = "awaiting_signature" | "submitted" | "active" | "disable
 type TransactionRequest =
   | { type: "transfer"; token: "USDC" | "EURC" | Address; to: Address; amount: string }
   | { type: "call"; to: Address; data: Hex };       // an approved contract method
-type TransactionStatus = "rejected" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired";
+// Either can also have:
+type ApprovalOptions = {
+  requireApproval?: boolean;                        // ask the owner, even if the agent could do it alone
+  reason?: string;                                  // one line for the owner, at most 500 characters
+  approvalExpiresAt?: string };                     // 10 minutes to 7 days ahead, 24 hours if left out
+type TransactionStatus = "rejected" | "awaiting_approval" | "cancelled" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired";
 ```
 
 - A request that breaks the policy is **not** an HTTP error. It is recorded with `status: "rejected"` and every reason ([codes](POLICY-ENGINE.md#4-evaluation)). An unknown `type` is answered the same way.
+- `awaiting_approval` means the agent has nothing to sign. It reads the transaction again until its status changes. The amount is not reserved until the owner has signed.
+- For an approved contract method, the call data comes from the agent. The API checks the contract and method, stores it, and shows it to the owner unchanged.
 - The server never accepts a payload. It rebuilds the one to sign, and the one to send, from its stored request.
-- `signatureLive: true` on a failed payment means its signature could still be used on-chain while that policy version is in force. Do not simply ask again with a new key.
+- `signatureLive: true` on a failed payment means its signature could still be used on-chain while that policy version is in force. For an approved transaction it could be used until `signedUntil`. Do not simply ask again with a new key.
 - `source: "direct"` marks a payment made without the API.
 
 - `undeployed`: the address is known and can receive funds, but holds no code. `deployed` and `active` are set only after reading the chain back.
