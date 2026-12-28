@@ -276,7 +276,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       const status = ran ? "EXECUTED" : now.status === "EXECUTING" ? "FAILED" : code === "approval_expired" ? "EXPIRED" : VOID.includes(code!) ? "CANCELLED" : "FAILED";
       const failure = ran ? null : code;
       await tx.query("UPDATE approvals SET status = $2, failure_code = $3, tx_hash = coalesce(tx_hash, $4), settled_at = now(), updated_at = now() WHERE id = $1", [a.id, status, failure, ran && txHash ? bytes(txHash) : null]);
-      await tx.query("UPDATE owner_actions SET status = $2, failure_code = $3, updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [actionId, ran ? "confirmed" : "failed", failure]);
+      await tx.query("UPDATE owner_actions SET status = $2, failure_code = $3, signature = NULL, updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [actionId, ran ? "confirmed" : "failed", failure]);
       await audit(tx, { projectId: w.project_id, walletId: w.id, type: `approval.${status.toLowerCase()}`, actor: SYSTEM, data: { approvalId: a.id, transactionId: a.transaction_id, code: failure, txHash } });
     });
     /** The Safe hides why a call inside it failed, so ask each part on its own. */

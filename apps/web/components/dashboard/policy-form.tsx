@@ -9,8 +9,8 @@ import styles from "./dashboard.module.css";
 const NEW = "new";
 const slugFor = (name: string) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent"}-${crypto.randomUUID().slice(0, 6)}`;
 const limitFields = [["perPayment", "Each payment"], ["daily", "Each day"], ["weekly", "Each week (optional)"], ["monthly", "Each month (optional)"]] as const;
-type Limits = { on: boolean; perPayment: string; daily: string; weekly: string; monthly: string };
-type Row = { key: number; label: string; address: string; methods: string };
+type Limits = { on: boolean; ask: boolean; aloneEach: string; aloneDay: string; perPayment: string; daily: string; weekly: string; monthly: string };
+type Row = { key: number; label: string; address: string; methods: string; ask: boolean };
 
 type Props = { wallet: Wallet; agents: Agent[]; from: Policy | null; agentId: string | null; onCreated: () => Promise<void>; onCancel?: () => void };
 
@@ -25,12 +25,12 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
 
   const [tokens, setTokens] = useState(() => Object.fromEntries(symbols.map((s) => {
     const t = from?.rules.tokens.find((x) => x.token === s);
-    return [s, { on: from ? Boolean(t) : s === "USDC", perPayment: t?.perPayment ?? "", daily: t?.daily ?? "", weekly: t?.weekly ?? "", monthly: t?.monthly ?? "" }];
+    return [s, { on: from ? Boolean(t) : s === "USDC", perPayment: t?.perPayment ?? "", daily: t?.daily ?? "", ask: Boolean(t?.withoutApproval), aloneEach: t?.withoutApproval?.perPayment ?? "", aloneDay: t?.withoutApproval?.daily ?? "", weekly: t?.weekly ?? "", monthly: t?.monthly ?? "" }];
   })) as Record<TokenSymbol, Limits>);
   const nextKey = useRef(1000);
-  const blank = (): Row => ({ key: nextKey.current++, label: "", address: "", methods: "" });
-  const [recipients, setRecipients] = useState<Row[]>(() => from?.rules.recipients.map((r, key) => ({ key, ...r, methods: "" })) ?? [{ key: 0, label: "", address: "", methods: "" }]);
-  const [contracts, setContracts] = useState<Row[]>(() => from?.rules.contracts.map((c, key) => ({ key, label: c.label, address: c.address, methods: c.methods.join("\n") })) ?? []);
+  const blank = (): Row => ({ key: nextKey.current++, label: "", address: "", methods: "", ask: true });
+  const [recipients, setRecipients] = useState<Row[]>(() => from?.rules.recipients.map((r, key) => ({ key, ...r, methods: "", ask: false })) ?? [{ key: 0, label: "", address: "", methods: "", ask: false }]);
+  const [contracts, setContracts] = useState<Row[]>(() => from?.rules.contracts.map((c, key) => ({ key, label: c.label, address: c.address, methods: c.methods.join("\n"), ask: c.needsApproval === true })) ?? []);
   const [openedAt] = useState(() => Date.now());
   const canKeep = from !== null && Date.parse(from.rules.expiresAt) > openedAt + 86_400_000;
   const [problems, setProblems] = useState<Record<string, string>>({});
@@ -42,10 +42,10 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
     const input = {
       tokens: enabled.map((token) => {
         const t = tokens[token], text = (v: string) => v.trim().replace(/^\./, "0.");
-        return { token, perPayment: text(t.perPayment), daily: text(t.daily), weekly: text(t.weekly) || null, monthly: text(t.monthly) || null };
+        return { token, perPayment: text(t.perPayment), daily: text(t.daily), weekly: text(t.weekly) || null, monthly: text(t.monthly) || null, ...(t.ask && { withoutApproval: { perPayment: text(t.aloneEach), daily: text(t.aloneDay) } }) };
       }),
       recipients: recipients.map((r) => ({ label: r.label, address: r.address.trim() })),
-      contracts: contracts.map((c) => ({ label: c.label, address: c.address.trim(), methods: c.methods.split("\n").map((m) => m.trim()).filter(Boolean) })),
+      contracts: contracts.map((c) => ({ label: c.label, address: c.address.trim(), methods: c.methods.split("\n").map((m) => m.trim()).filter(Boolean), ...(c.ask && { needsApproval: true as const }) })),
       expiresAt: days === "keep" ? from!.rules.expiresAt : new Date(Date.now() + Number(days) * 86_400_000).toISOString(),
     };
     const show = (list: { path: string; message: string }[]) => {
@@ -83,6 +83,7 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
           <MethodsField value={row.methods} onChange={(methods) => change({ methods })} label={`Contract ${i + 1} methods`}
             error={Object.entries(problems).find(([p]) => p.startsWith(`contracts.${i}.methods`))?.[1]} />
         )}
+        {kind === "contracts" && <label className={styles.check}><input type="checkbox" checked={row.ask} onChange={(e) => change({ ask: e.target.checked })} />Ask me every time<span className="sr-only"> the agent calls contract {i + 1}</span></label>}
         {(kind === "contracts" || rows.length > 1) && <Button quiet onClick={() => set(rows.filter((r) => r.key !== row.key))}>Remove<span className="sr-only"> {what.toLowerCase()} {i + 1}</span></Button>}
       </li>
     );
@@ -127,6 +128,22 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
                       inputMode="decimal" autoComplete="off" required={field === "perPayment" || field === "daily"} error={wrong(`tokens.${i}.${field}`)} />
                   ))}
                 </div>
+              )}
+              {tokens[s].on && (
+                <>
+                  <label className={styles.check}><input type="checkbox" checked={tokens[s].ask} onChange={(e) => setTokens({ ...tokens, [s]: { ...tokens[s], ask: e.target.checked } })} />Ask me above a smaller amount<span className="sr-only"> of {s}</span></label>
+                  {tokens[s].ask && (
+                    <>
+                      <p className={styles.muted}>The agent pays up to these amounts by itself. Above them, up to the limits above, it needs your signature for each payment. Enter 0 to approve every payment.</p>
+                      <div className={styles.limits}>
+                        {([["aloneEach", "perPayment", "Each payment without asking"], ["aloneDay", "daily", "Each day without asking"]] as const).map(([field, path, label]) => (
+                          <Field key={field} label={label} aria-label={`${s} ${label.toLowerCase()}`} value={tokens[s][field]} onChange={(e) => setTokens({ ...tokens, [s]: { ...tokens[s], [field]: e.target.value } })}
+                            inputMode="decimal" autoComplete="off" required error={wrong(`tokens.${i}.withoutApproval.${path}`)} />
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </>
               )}
             </div>
           );

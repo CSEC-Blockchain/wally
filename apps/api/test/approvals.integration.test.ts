@@ -70,6 +70,7 @@ const now = () => Math.floor(Date.now() / 1000);
 describe("asking", () => {
   test("request, inspect, sign, pay, and a full history", async () => {
     const w = await setup(), before = await held();
+    await scan();
     const { status, body } = await w.agent.request(w.wallet.id, { ...pay("8"), reason: "Invoice 42" });
     expect([status, body]).toMatchObject([201, { status: "awaiting_approval", typedData: null, decision: { outcome: "REQUIRES_APPROVAL", reasons: [{ code: "over_alone_payment" }, { code: "over_alone_limit" }] } }]);
     const id = body.approvalId, call = encodeTransfer(84532, "USDC", shop, units(8));
@@ -454,6 +455,23 @@ describe("races and failures", () => {
       expect(new Set(h.rpc.sends).size, fault).toBe(1);
       expect((await w.events(id)).filter((e) => e.endsWith("execution_attempted")), fault).toHaveLength(1);
     }
+  });
+
+  test("an approval stopped while the worker is about to send it is not sent", async () => {
+    const w = await setup(), before = await held(), id = await w.ask();
+    await w.human.approve(id);
+    // The last thing the worker reads before it signs the relay transaction.
+    h.rpc.before = async (body) => {
+      if (!body.includes("eth_getTransactionCount")) return;
+      h.rpc.before = null;
+      expect((await w.human.as("POST", `/approvals/${id}/cancel`)).body.status).toBe("CANCELLED");
+    };
+    h.rpc.sends.length = 0;
+    await h.settle();
+    expect(h.rpc.before).toBeNull();
+    expect(h.rpc.sends).toEqual([]);
+    expect((await w.read(id)).status).toBe("CANCELLED");
+    expect(await held()).toBe(before);
   });
 
   test("an unreadable chain never leads to an approval", async () => {

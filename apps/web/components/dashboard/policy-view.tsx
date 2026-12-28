@@ -1,12 +1,12 @@
 "use client";
 
-import { type CompiledPolicy, type PolicyRules, type Window, compilePolicy, getNetwork, windowNames } from "@wally/shared";
+import { type Budget, type CompiledPolicy, type PolicyRules, type Window, compilePolicy, getNetwork, windowNames } from "@wally/shared";
 import { formatUnits, isAddressEqual, toFunctionSelector } from "viem";
 import type { LivePolicy, Policy, Transaction } from "@/lib/api";
 import { AddressLine, ExplorerLink, Pill, short, when } from "./parts";
 import styles from "./dashboard.module.css";
 
-export const periods: Record<Window, string> = { daily: "today", weekly: "this week", monthly: "this month" };
+export const periods: Record<Budget, string> = { daily: "today", weekly: "this week", monthly: "this month", alone: "today without asking you" };
 const per: Record<Window, string> = { daily: "a day", weekly: "a week", monthly: "a month" };
 
 /**
@@ -24,6 +24,7 @@ export function Rules({ policy, rules, chainId }: { policy: CompiledPolicy; rule
         return (
           <div key={t.token}><dt>{t.token}</dt><dd className="num">
             Up to {show(t.perPayment)} a payment, {windowNames.flatMap((w) => (t.limits[w] === null ? [] : [`${show(t.limits[w])} ${per[w]}`])).join(", ")}
+            {t.alone && <span>{t.alone.daily === 0n ? "Every payment needs your approval" : `Without asking you: up to ${show(t.alone.perPayment)} a payment and ${show(t.alone.daily)} a day. Above that, you approve each payment`}</span>}
           </dd></div>
         );
       })}
@@ -34,7 +35,7 @@ export function Rules({ policy, rules, chainId }: { policy: CompiledPolicy; rule
         <ul className={styles.parties}>
           {policy.contracts.map((c) => (
             <li key={c.address}>
-              {nameOf(rules.contracts, c.address) && <strong>{nameOf(rules.contracts, c.address)}</strong>}<AddressLine address={c.address} label="contract" />
+              {nameOf(rules.contracts, c.address) && <strong>{nameOf(rules.contracts, c.address)}</strong>}<AddressLine address={c.address} label="contract" />{c.needsApproval && <Pill tone="amber">Asks you every time</Pill>}
               {c.selectors.map((s) => <code key={s} className={styles.wrapCode}>{methods.get(s) ?? s}</code>)}
             </li>
           ))}
@@ -50,7 +51,7 @@ export function Budgets({ policy }: { policy: LivePolicy }) {
   const share = (part: string, whole: string) => `${Math.min(100, (Number(part) / Number(whole)) * 100)}%`; // only the width of a bar
   return (
     <ul className={styles.budgets}>
-      {policy.budgets.flatMap((b) => b.windows.map((w) => (
+      {policy.budgets.flatMap((b) => [...b.windows, ...(b.withoutApproval ? [b.withoutApproval] : [])].map((w) => (
         <li key={b.token + w.window}>
           <p className="num"><strong>{w.available} {b.token}</strong> of {w.limit} left {periods[w.window]}</p>
           <div className={styles.bar2} aria-hidden="true"><i style={{ width: share(w.spent, w.limit) }} /><i className={styles.held} style={{ width: share(w.reserved, w.limit) }} /></div>
@@ -87,8 +88,9 @@ export function Versions({ policies, chainId }: { policies: Policy[]; chainId: n
 const paymentStatus: Record<Transaction["status"], [string, string]> = {
   rejected: ["Rejected", "red"], awaiting_signature: ["Waiting for the agent", "blue"], queued: ["Sending", "blue"], submitted: ["Sending", "blue"],
   confirmed: ["Paid", "green"], failed: ["Failed", "red"], expired: ["Not signed in time", "plain"],
+  awaiting_approval: ["Waiting for you", "amber"], cancelled: ["Cancelled", "plain"],
 };
-const whyFailed: Record<string, string> = {
+export const whyFailed: Record<string, string> = {
   over_payment_limit: "It was over the limit per payment.", over_daily_limit: "The daily limit was already used up.", over_weekly_limit: "The weekly limit was already used up.",
   over_monthly_limit: "The monthly limit was already used up.", policy_expired: "The policy ended first.", agent_disabled: "The agent was disabled first.",
   access_ending: "You asked to remove the agent's access first.", no_access: "The wallet no longer accepted this agent.",
@@ -100,7 +102,7 @@ export function Payments({ transactions, names }: { transactions: Transaction[];
   return (
     <ol className={styles.payments}>
       {transactions.map((t) => {
-        const [text, tone] = paymentStatus[t.status];
+        const [text, tone] = t.approvalId && t.status === "expired" ? ["Not approved in time", "plain"] : t.approvalId && t.status === "rejected" ? ["Rejected by you", "plain"] : paymentStatus[t.status];
         const name = names.find((n) => n.address.toLowerCase() === t.to?.toLowerCase())?.label;
         const what = t.type === "transfer" ? `${t.amount ?? "?"} ${t.token ?? "?"}` : t.type === "call" ? "Contract call" : t.type;
         return (
@@ -110,8 +112,8 @@ export function Payments({ transactions, names }: { transactions: Transaction[];
               <Pill tone={tone}>{t.type === "call" && t.status === "confirmed" ? "Done" : text}</Pill>
             </div>
             {t.decision?.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
-            {t.status === "failed" && <p>{whyFailed[t.failureCode ?? ""] ?? "The network rejected it."} No money moved.{t.signatureLive && " It was already signed, so it could still go through while these rules are in force, within their limits."}</p>}
-            {t.source === "direct" && <p>The agent did this without asking Wally first. The same limits applied.</p>}
+            {t.status === "failed" && <p>{whyFailed[t.failureCode ?? ""] ?? "The network rejected it."} No money moved.{t.signatureLive && !t.approvalId && " It was already signed, so it could still go through while these rules are in force, within their limits."}</p>}
+            {t.source === "direct" && <p>{t.agentId ? "The agent did this without asking Wally first. The same limits applied." : "This was signed with your own key, outside Wally."}</p>}
             <p className={styles.muted}><time dateTime={t.createdAt}>{when(t.createdAt)}</time>{t.txHash && <ExplorerLink path={`tx/${t.txHash}`}>View transaction</ExplorerLink>}</p>
           </li>
         );
