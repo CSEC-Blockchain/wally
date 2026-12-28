@@ -1,11 +1,13 @@
 import {
-  type Call, type PolicyRules, type RoleKind, type SafeTx, attachAgentSignature, buildDelegationCheck, compilePolicy, encodeInstallPolicy, encodeSafeDeployment,
-  encodeSafeExecution, erc20Abi, explainRevert, getNetwork, limitsMatch, linkMatchesLogs, policyMatchesLogs, probeDelegation, readAllowances, readRoles, readSafe,
-  revertData, rolesAbi, safeProblems,
+  type Call, type PolicyRules, type RoleKind, type SafeTx, approvalCheckAbi, attachAgentSignature, buildDelegationCheck, compilePolicy, encodeApproval, encodeInstallPolicy, encodeSafeDeployment,
+  encodeSafeExecution, erc20Abi, explainRevert, getNetwork, holdsApprovalRole, limitsMatch, linkMatchesLogs, policyMatchesLogs, probeApproval, probeDelegation, readAllowances, readRoles, readSafe,
+  readTransfer, revertData, rolesAbi, safeAbi, safeProblems,
 } from "@wally/shared";
 import {
   type Hex, type LocalAccount, type PublicClient, type TransactionReceipt, TransactionReceiptNotFoundError, isAddressEqual, keccak256, parseEventLogs,
 } from "viem";
+import { cancelApprovals, expireApprovals, lockWallet } from "./approval-state";
+import { approvalHash, termsOf } from "./approvals";
 import { safeMessage } from "./chain";
 import { type Actor, type Db, type JobKind, type Queryable, address, audit, bytes, hex, newId, transaction } from "./db";
 import { type ActionKind, OPEN_REMOVAL, forProbe, installs, parseSafeTx } from "./delegations";
@@ -18,6 +20,8 @@ const ESTIMATED: RelayKind[] = ["owner_action", "transaction"];
 type RelayKind = keyof typeof GAS;
 const MAX_ATTEMPTS = 8;
 const SYSTEM: Actor = { type: "system" };
+/** Reasons that end a signed approval which was never sent, without anything having failed. */
+const VOID = ["nonce_used", "agent_disabled", "access_ending"];
 
 type Deps = { db: Db; chain: PublicClient; chainId: number; relayer: LocalAccount; leaseSeconds?: number; confirmations?: number };
 type Submission = { id: string; tx_hash: Buffer; raw_tx: Buffer; status: string; relayer_nonce: string; block_number: string | null };
@@ -33,9 +37,10 @@ type Relay = {
   call: () => Call | Promise<Call>;
   settle: (receipt: TransactionReceipt) => Promise<void>;
   fail: (code: string) => Promise<void>;
-  onSubmitted?: (q: Queryable) => Promise<unknown>;
+  /** Runs with the stored submission, before anything is sent. If it throws, nothing is stored or sent. */
+  onSubmitted?: (q: Queryable, hash: Hex) => Promise<unknown>;
   /** Turns the chain's refusal into the code recorded for a failure. */
-  explain?: (data: Hex) => string;
+  explain?: (data: Hex) => string | Promise<string>;
 };
 
 export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, confirmations = 3 }: Deps) {
@@ -67,7 +72,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       const data = revertData(error);
       if (data === undefined) throw error; // no answer from the chain, so try again later
       const { rows: [job] } = await db.query("SELECT attempts FROM jobs WHERE kind = $1 AND subject_id = $2", [kind, subjectId]);
-      if (job.attempts >= 2) throw new Permanent(r.explain?.(data) ?? "simulation_reverted");
+      if (job.attempts >= 2) throw new Permanent(await r.explain?.(data) ?? "simulation_reverted");
       throw new Error("Simulation reverted. The RPC node may be behind, so this is tried three times.");
     }
 
@@ -84,7 +89,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
         `INSERT INTO chain_submissions (id, subject_id, purpose, wallet_id, relayer_address, relayer_nonce, tx_hash, raw_tx)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`, [newId("sub"), subjectId, kind, r.walletId, me, nonce, bytes(keccak256(raw)), bytes(raw)]);
       await tx.query("UPDATE relayers SET next_nonce = $2, updated_at = now() WHERE address = $1", [me, nonce + 1]);
-      await r.onSubmitted?.(tx);
+      await r.onSubmitted?.(tx, keccak256(raw));
       return saved as Submission;
     });
     return follow(r, submission);
@@ -147,6 +152,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       `SELECT o.*, d.role_number, d.expires_at, d.kind AS role_kind, g.signer_address, p.rules FROM owner_actions o
        JOIN delegations d ON d.id = o.delegation_id JOIN agents g ON g.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id WHERE o.id = $1`, [id]);
     if (!["queued", "submitted"].includes(a.status)) return;
+    if (a.kind === "approve_transaction") return approvedCall(id);
     const w = await walletRow(a.wallet_id);
     const safe = address(w.address), owner = address(w.owner_address);
     const kind = a.kind as ActionKind;
@@ -160,6 +166,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
     const word = a.role_kind === "policy" ? "policy" : "delegation";
 
     const finish = (ok: boolean, code: string | null, data: object = {}) => transaction(db, async (tx) => {
+      await lockWallet(tx, w.id);
       const { rowCount } = await tx.query("UPDATE owner_actions SET status = $2, failure_code = $3, updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [id, ok ? "confirmed" : "failed", code]);
       if (!rowCount) return;
       if (ok && installs(kind)) {
@@ -172,6 +179,8 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       } else if (installs(kind)) {
         await tx.query("UPDATE delegations SET status = 'failed', failure_code = $2, ended_at = now(), updated_at = now() WHERE id = $1", [a.delegation_id, code]);
       }
+      // The wallet's nonce has moved, so no approval signed before this can run. The agent has to ask again under the new rules.
+      if (ok) await cancelApprovals(tx, { walletId: w.id }, "policy_changed", SYSTEM);
       const event = installs(kind) ? (ok ? `${word}.active` : `${word}.failed`) : kind === "disable_policy" ? (ok ? "policy.disabled" : "policy.disable_failed") : ok ? "delegation.revoked" : "delegation.revocation_failed";
       await audit(tx, { projectId: w.project_id, walletId: w.id, type: event, actor: SYSTEM, data: { ownerActionId: id, delegationId: a.delegation_id, code, ...(word === "policy" ? { version: a.role_number } : {}), ...data } });
     });
@@ -206,7 +215,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       const data = { txHash: receipt.transactionHash };
       const now = await probeDelegation(chain, target, at);
       if (!installs(kind)) {
-        const gone = !now.authorized && ["no_membership", "module_disabled"].includes(now.reason);
+        const gone = !now.authorized && ["no_membership", "module_disabled"].includes(now.reason) && !(await holdsApprovalRole(chain, target, at));
         return finish(gone, gone ? null : receipt.status === "reverted" ? "transaction_reverted" : "verification_failed", data);
       }
       if (receipt.status === "reverted") {
@@ -215,10 +224,10 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       }
       const [state, roles, allowances, old] = await Promise.all([
         readSafe(chain, safe, at), readRoles(chain, w.chain_id, safe, at), readAllowances(chain, w.chain_id, safe, at),
-        Promise.all(earlier.map((d) => probeDelegation(chain, forProbe(w, d), at))),
+        Promise.all(earlier.map(async (d) => (await probeDelegation(chain, forProbe(w, d), at)).authorized || holdsApprovalRole(chain, forProbe(w, d), at))),
       ]);
       const policy = rules && compilePolicy(w.chain_id, rules);
-      const ok = now.authorized && !old.some((o) => o.authorized) && roles.controlledBySafe && state.deployed && state.modules.length === 1
+      const ok = now.authorized && !old.some(Boolean) && roles.controlledBySafe && state.deployed && state.modules.length === 1
         && safeProblems(w.chain_id, safe, owner, state).length === 0
         && (policy ? limitsMatch(policy, allowances) && policyMatchesLogs(receipt.logs, { ...target, version: a.role_number, policy, removes })
           : linkMatchesLogs(receipt.logs, { ...target, expiresAt: Math.floor(a.expires_at.getTime() / 1000) }));
@@ -232,9 +241,81 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
       fail: async (code) => {
         // The owner may have submitted the same transaction themselves, so look before calling it a failure.
         const now = await probeDelegation(chain, target);
-        if (!installs(kind)) return finish(!now.authorized && now.reason === "no_membership", now.authorized ? code : null);
+        if (!installs(kind)) {
+          const gone = !now.authorized && now.reason === "no_membership" && !(await holdsApprovalRole(chain, target));
+          return finish(gone, gone ? null : code);
+        }
         if (!now.authorized && await askAgain()) return;
         return finish(false, now.authorized ? "verification_failed" : code);
+      },
+    });
+  }
+
+  /**
+   * Sends one call that the owner signed. The signature is what the chain checks. This code decides only whether to
+   * send it, and never treats what the database says as permission.
+   */
+  async function approvedCall(actionId: string): Promise<Again> {
+    const { rows: [a] } = await db.query(
+      `SELECT ap.*, o.safe_nonce, o.signature, t.token, t.amount, d.role_number AS version, d.status AS delegation_status, g.signer_address, g.status AS agent_status,
+         EXISTS (SELECT FROM owner_actions r WHERE r.delegation_id = d.id AND ${OPEN_REMOVAL.replaceAll("o.", "r.")}) AS ending
+       FROM owner_actions o JOIN approvals ap ON ap.id = o.approval_id JOIN transactions t ON t.id = ap.transaction_id
+       JOIN delegations d ON d.id = ap.delegation_id JOIN agents g ON g.id = ap.agent_id WHERE o.id = $1`, [actionId]);
+    const w = await walletRow(a.wallet_id);
+    const safe = address(w.address), nonce = BigInt(a.safe_nonce);
+    const terms = termsOf(w, a, a.signed_until);
+    const hash = approvalHash(terms, nonce);
+
+    /** `code` is null once the chain shows that the call ran. */
+    const finish = (code: string | null, txHash?: Hex) => transaction(db, async (tx) => {
+      await lockWallet(tx, w.id);
+      const { rows: [now] } = await tx.query("SELECT status, tx_hash FROM approvals WHERE id = $1 FOR UPDATE", [a.id]);
+      if (!["APPROVED", "EXECUTING"].includes(now.status)) return;
+      // The scanner may have seen it run, sent by someone else.
+      const ran = code === null || (now.tx_hash !== null && code !== "verification_failed");
+      const status = ran ? "EXECUTED" : now.status === "EXECUTING" ? "FAILED" : code === "approval_expired" ? "EXPIRED" : VOID.includes(code!) ? "CANCELLED" : "FAILED";
+      const failure = ran ? null : code;
+      await tx.query("UPDATE approvals SET status = $2, failure_code = $3, tx_hash = coalesce(tx_hash, $4), settled_at = now(), updated_at = now() WHERE id = $1", [a.id, status, failure, ran && txHash ? bytes(txHash) : null]);
+      await tx.query("UPDATE owner_actions SET status = $2, failure_code = $3, updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [actionId, ran ? "confirmed" : "failed", failure]);
+      await audit(tx, { projectId: w.project_id, walletId: w.id, type: `approval.${status.toLowerCase()}`, actor: SYSTEM, data: { approvalId: a.id, transactionId: a.transaction_id, code: failure, txHash } });
+    });
+    /** The Safe hides why a call inside it failed, so ask each part on its own. */
+    const why = async (at: { blockNumber?: bigint } = {}) => {
+      const [state, block] = await Promise.all([readSafe(chain, safe, at), chain.getBlock(at)]);
+      if (!state.deployed || state.nonce !== nonce) return "nonce_used";
+      if (Number(block.timestamp) >= terms.deadline) return "approval_expired";
+      const answer = await probeApproval(chain, terms, at);
+      return answer === "allowed" || answer === "unknown_revert" ? "transaction_reverted" : answer;
+    };
+
+    return relay("owner_action", actionId, {
+      walletId: w.id, projectId: w.project_id, fail: finish, explain: () => why(),
+      call: async () => {
+        if (a.agent_status !== "active") throw new Permanent("agent_disabled");
+        if (a.delegation_status !== "active" || a.ending) throw new Permanent("access_ending");
+        // The stored request must still be the one the owner signed.
+        if (hash !== hex(a.safe_tx_hash)) throw new Permanent("approval_mismatch");
+        const problem = await why();
+        if (problem === "nonce_used" || problem === "approval_expired") throw new Permanent(problem);
+        return encodeSafeExecution(safe, encodeApproval(terms, nonce), hex(a.signature));
+      },
+      onSubmitted: async (tx, txHash) => {
+        const moved = await tx.query("UPDATE approvals SET status = 'EXECUTING', updated_at = now() WHERE id = $1 AND status IN ('APPROVED', 'EXECUTING')", [a.id]);
+        const action = await tx.query("UPDATE owner_actions SET status = 'submitted', updated_at = now() WHERE id = $1 AND status IN ('queued', 'submitted')", [actionId]);
+        if (!moved.rowCount || !action.rowCount) throw new Error("The approval was cancelled before it was sent.");
+        await audit(tx, { projectId: w.project_id, walletId: w.id, type: "approval.execution_attempted", actor: SYSTEM, data: { approvalId: a.id, transactionId: a.transaction_id, safeTxHash: hash, txHash } });
+      },
+      settle: async (receipt) => {
+        const at = { blockNumber: receipt.blockNumber };
+        if (receipt.status === "reverted") return finish(await why(at), receipt.transactionHash);
+        const from = (where: Hex) => receipt.logs.filter((l) => isAddressEqual(l.address, where));
+        const { contracts, tokens } = getNetwork(w.chain_id);
+        const executed = parseEventLogs({ abi: safeAbi, eventName: "ExecutionSuccess", logs: from(safe) }).some((e) => e.args.txHash === hash);
+        const used = parseEventLogs({ abi: approvalCheckAbi, eventName: "ApprovalUsed", logs: from(contracts.approvalCheck.address) }).some((e) => isAddressEqual(e.args.wallet, safe) && e.args.request === terms.request);
+        const transfer = readTransfer(w.chain_id, terms.call);
+        const paid = !transfer || parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: from(tokens[transfer.token].address) })
+          .some((e) => isAddressEqual(e.args.from, safe) && isAddressEqual(e.args.to, transfer.to) && e.args.value === transfer.amount);
+        return finish(executed && used && paid ? null : "verification_failed", receipt.transactionHash);
       },
     });
   }
@@ -320,7 +401,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
     const { rows } = await db.query(
       `SELECT d.id, d.kind, d.status, d.role_number, d.failure_code, g.signer_address, p.rules FROM delegations d JOIN agents g ON g.id = d.agent_id LEFT JOIN policies p ON p.delegation_id = d.id
        WHERE d.wallet_id = $1 AND (d.status = 'active' OR (d.status = 'failed' AND d.created_at = (SELECT max(created_at) FROM delegations WHERE wallet_id = $1)))
-       AND NOT EXISTS (SELECT FROM owner_actions o WHERE o.wallet_id = $1 AND o.status IN ('queued', 'submitted'))`, [id]);
+       AND NOT EXISTS (SELECT FROM owner_actions o WHERE o.wallet_id = $1 AND o.kind <> 'approve_transaction' AND o.status IN ('queued', 'submitted'))`, [id]);
     const probes = await Promise.all(rows.map((d) => probeDelegation(chain, forProbe(w, d), at)));
     await transaction(db, async (tx) => {
       const changed = await tx.query("UPDATE wallets SET onchain_problem = $2, onchain_checked_at = now() WHERE id = $1 AND onchain_problem IS DISTINCT FROM $2", [id, problem]);
@@ -331,6 +412,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
         const removed = d.status === "active" && !p.authorized && p.reason === "no_membership";
         const appeared = d.status === "failed" && p.authorized && d.failure_code !== "verification_failed";
         if (removed) await tx.query("UPDATE delegations SET status = 'revoked', failure_code = 'revoked_outside_wally', ended_at = now(), onchain_checked_at = now(), updated_at = now() WHERE id = $1 AND status = 'active'", [d.id]);
+        if (removed) await cancelApprovals(tx, { walletId: id }, "access_ending", SYSTEM);
         else if (appeared) await tx.query("UPDATE delegations SET failure_code = 'verification_failed', updated_at = now() WHERE id = $1 AND status = 'failed'", [d.id]);
         else await tx.query("UPDATE delegations SET onchain_checked_at = now() WHERE id = $1", [d.id]);
         if (removed || appeared) await audit(tx, { projectId: w.project_id, walletId: id, type: removed ? "delegation.revoked" : "delegation.unexpected_access", actor: SYSTEM, data: { delegationId: d.id, code: removed ? "revoked_outside_wally" : "verification_failed" } });
@@ -376,6 +458,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
 
   const scan = createScanner({ db, chain, chainId, confirmations });
   const expireUnsigned = () => db.query("UPDATE transactions SET status = 'expired', settled_at = now(), updated_at = now() WHERE status = 'awaiting_signature' AND sign_by <= now()");
+  const expireOverdue = () => transaction(db, (tx) => expireApprovals(tx));
   const scheduleRefreshes = () => db.query(
     `INSERT INTO jobs (kind, subject_id) SELECT 'refresh_wallet', id FROM wallets
      WHERE status = 'deployed' AND (onchain_checked_at IS NULL OR onchain_checked_at < now() - interval '5 minutes') ON CONFLICT DO NOTHING`);
@@ -383,7 +466,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
   let stopping = false;
   let running: Promise<unknown> = Promise.resolve();
   return {
-    runOne, scan,
+    runOne, scan, expireOverdue,
     async start(concurrency = 3) {
       await db.query("INSERT INTO relayers (address) VALUES ($1) ON CONFLICT DO NOTHING", [me]);
       const idle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -393,7 +476,7 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
           if (busy !== true && !stopping) await idle(pause);
         }
       };
-      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); await expireUnsigned(); }, 5_000), loop(scan, 4_000)]);
+      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); await expireUnsigned(); await expireOverdue(); }, 5_000), loop(scan, 4_000)]);
     },
     async stop() { stopping = true; await running; },
   };

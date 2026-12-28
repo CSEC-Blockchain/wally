@@ -136,6 +136,13 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
         const signature = await signer.signTypedData(safeTypedData(84532, prepared.body.safeAddress, tx));
         return as("POST", `/owner-actions/${actionId}/signature`, { safeTxHash: prepared.body.safeTxHash, signature });
       },
+      /** Reviews and signs one request, as the dashboard does. */
+      async approve(approvalId: string, signer: Account = owner) {
+        const prepared = await as("POST", `/approvals/${approvalId}/prepare`);
+        if (prepared.status !== 200) return prepared;
+        const signature = await signer.signTypedData(safeTypedData(84532, prepared.body.safeAddress, parseSafeTx(prepared.body.safeTx)));
+        return as("POST", `/approvals/${approvalId}/approve`, { safeTxHash: prepared.body.safeTxHash, signature });
+      },
       async link(walletId: string, agentId: string, expiresAt = new Date(Date.now() + 7 * 86_400_000)) {
         const res = await as("POST", `/wallets/${walletId}/delegation`, { agentId, expiresAt: expiresAt.toISOString() });
         if (res.status !== 201) return res;
