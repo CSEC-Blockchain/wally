@@ -6,8 +6,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { type Page, chromium } from "playwright";
-import { type Hex, hexToString } from "viem";
-import { agentTypedData, attachAgentSignature, checkSalt, compilePolicy, encodeInstallPolicy, encodePolicyCall, encodeTransfer, predictRoles, readAllowances } from "@wally/shared";
+import { type Hex, encodeFunctionData, hexToString, parseAbi } from "viem";
+import { agentTypedData, approvalKey, attachAgentSignature, checkSalt, compilePolicy, encodeApproval, encodeInstallPolicy, encodePolicyCall, encodeTransfer, predictRoles, readAllowances } from "@wally/shared";
 import { account, startHarness } from "../../api/test/harness";
 
 process.env.FORK_PORT = "8545";
@@ -222,6 +222,102 @@ try {
   stopTampering();
   await press(page, "Cancel");
   await visible(page, "Choose an agent and what it may spend");
+
+  // Approvals. The agent pays small amounts alone and asks for the rest.
+  const weth = "0x4200000000000000000000000000000000000006";
+  await page.getByRole("combobox", { name: "Which agent" }).selectOption({ label: "Trip planner" });
+  await setLimits("8", "20");
+  await page.getByLabel("Recipient 1 name").fill("Hotel supplier");
+  await page.getByLabel("Recipient 1 address").fill(shop);
+  await page.getByLabel("Ask me above a smaller amount of USDC").check();
+  await page.getByLabel("USDC each payment without asking").fill("9");
+  await page.getByLabel("USDC each day without asking").fill("9");
+  await press(page, "Add a contract");
+  await page.getByLabel("Contract 1 name").fill("Wrapped ETH");
+  await page.getByLabel("Contract 1 address").fill(weth);
+  await page.getByLabel("Contract 1 methods").fill("withdraw(uint256)");
+  check("a new contract asks the owner every time unless they say otherwise", await page.getByLabel("Ask me every time the agent calls contract 1").isChecked());
+  await press(page, "Review policy");
+  check("a mistake in what the agent may pay alone is marked", await visible(page, /^This must .*\.$/));
+  await page.getByLabel("USDC each payment without asking").fill("5");
+  await page.getByLabel("USDC each day without asking").fill("6");
+  await press(page, "Review policy");
+  check("the review shows what needs approval", await visible(page, "Without asking you: up to 5 USDC a payment and 6 USDC a day.") && await visible(page, "Asks you every time"));
+  await shoot(page, "8-approval-policy");
+  await press(page, "Sign with Test Wallet");
+  check("the policy with approvals is in force", await visible(page, "Nothing is waiting for you.", 30_000) && await visible(page, "of 6 left today without asking you"));
+
+  const ask = async (json: object) => (await spender.request(walletId, json)).body.approvalId as string;
+  const state = async (id: string) => (await as.as("GET", `/approvals/${id}`)).body.status as string;
+  const first = await ask({ ...pay("8"), reason: "Two nights in Lisbon" });
+  await page.reload();
+  const section = page.getByRole("region", { name: "Your approval" });
+  const shown = async (...texts: (string | RegExp)[]) => (await Promise.all(texts.map((t) => section.getByText(t).first().waitFor({ timeout: 15_000 }).then(() => true, () => false)))).every(Boolean);
+  check("a request shows every detail", await shown("8 USDC", "Hotel supplier", shop, "Trip planner", agent.address, "8 USDC is over the 5 USDC per payment that the agent may pay without approval.", "Waits until", "Version 4"));
+  check("the agent's words are marked as unchecked", await shown("Two nights in Lisbon", "The agent's own words. Wally has not checked them."));
+  check("the wallet list says that a wallet asks", await visible(page, "Asks you"));
+  check("there is no way to approve everything", await page.getByRole("button", { name: /\ball\b/i }).count() === 0);
+
+  // A lying API: the request on screen, but another transaction to sign.
+  const approvalLies: [string, (t: Parameters<typeof encodeApproval>[0]) => void][] = [
+    ["another recipient", (t) => { t.call = encodeTransfer(84532, "USDC", agent.address, 8_000_000n); }], ["another amount", (t) => { t.call = encodeTransfer(84532, "USDC", shop, 7_000_000n); }],
+    ["another request", (t) => { t.request = approvalKey("apr_other"); }], ["another agent", (t) => { t.agent = shop; }], ["a later deadline", (t) => { t.deadline += 7200; }],
+  ];
+  let swap: Record<string, unknown> | null = null;
+  const stopSwap = await fakeReplies(page, "**/approvals/*/prepare", (body) => ({ ...body, ...(swap && { safeTx: swap }) }));
+  const nonce = Number(await h.fork.client.readContract({ address: `0x${row.address}`, abi: parseAbi(["function nonce() view returns (uint256)"]), functionName: "nonce" }));
+  for (const [what, change] of approvalLies) {
+    const terms = { chainId: 84532, safe: `0x${row.address}` as Hex, agent: agent.address, version: 4, request: approvalKey(first), deadline: Math.floor(Date.now() / 1000) + 1500, call: encodeTransfer(84532, "USDC", shop, 8_000_000n) };
+    change(terms);
+    swap = Object.fromEntries(Object.entries(encodeApproval(terms, BigInt(nonce))).map(([k, v]) => [k, typeof v === "bigint" ? `${v}` : v]));
+    // Without a reload each time, because reloading this fast runs into the API's rate limit.
+    const prepared = page.waitForResponse("**/approvals/*/prepare");
+    await section.getByRole("button", { name: /^(Review and approve|Try again)$/ }).click();
+    await prepared;
+    check(`${what} than the one on screen is refused`, await shown("does not match the request you are looking at") && await page.getByRole("button", { name: /sign with/i }).count() === 0);
+  }
+  stopSwap();
+  await section.getByRole("button", { name: "Try again" }).click();
+  check("the review shows the limits before and after", await shown(/20 of 20 USDC now|\d+ of 20 USDC now/, /USDC afterwards/));
+  const { rows: [prepared] } = await h.db.query("SELECT encode(safe_tx_hash, 'hex') AS hash FROM owner_actions WHERE approval_id = $1", [first]);
+  check("the review shows the Safe transaction hash", await shown(`0x${prepared.hash}`));
+  await shoot(page, "9-approval");
+  human.reject = true;
+  await section.getByRole("button", { name: /Approve and sign/ }).click();
+  check("declining in the wallet app approves nothing", await shown("You declined the request") && await state(first) === "PENDING");
+  human.reject = false;
+  const moneyBefore = await h.fork.client.readContract({ address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [shop] });
+  await section.getByRole("button", { name: /Approve and sign/ }).click();
+  await section.getByText(/^Done$/).first().waitFor({ timeout: 30_000 });
+  const moneyAfter = await h.fork.client.readContract({ address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [shop] });
+  check("an approved payment pays once", moneyAfter - moneyBefore === 8_000_000n && await state(first) === "EXECUTED");
+
+  const second = await ask({ type: "call", to: weth, data: encodeFunctionData({ abi: parseAbi(["function withdraw(uint256)"]), args: [42n] }) });
+  await page.reload();
+  check("a contract call shows its method, values and raw data", await shown("Wrapped ETH", weth, "withdraw(uint256)", "42", "Calls to that contract need the owner's approval."));
+  await section.getByText("Raw data").first().click();
+  check("the raw data is shown in full", await shown(/^0x2e1a7d4d0{62}2a$/));
+  await section.getByRole("button", { name: "Reject" }).click();
+  check("a rejected request says so and cannot be approved", await shown("Rejected by you") && await state(second) === "REJECTED" && await section.getByRole("button", { name: "Review and approve" }).count() === 0);
+
+  const third = await ask(pay("7"));
+  await page.reload();
+  await section.getByRole("button", { name: "Review and approve" }).waitFor();
+  await h.ownerDb.query("UPDATE approvals SET expires_at = now() WHERE id = $1", [third]);
+  await section.getByRole("button", { name: "Review and approve" }).click();
+  check("an expired request cannot be approved", await shown("This request was not decided in time.") && await page.getByRole("button", { name: /sign with/i }).count() === 0);
+  await page.reload();
+  check("an expired request says so", await shown(/^Expired$/, "Nobody decided in time."));
+  await ask({ ...pay("6.5"), reason: "Airport transfer" });
+  const small = await openAs(human, { width: 375, height: 800 });
+  await small.page.goto(`${URL}/app`);
+  await press(small.page, "Test Wallet");
+  await press(small.page, "Review and approve");
+  await visible(small.page, "Safe transaction hash");
+  check("an approval fits a phone", await small.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shoot(small.page, "10-phone-approval");
+  await small.context.close();
+
   await as.publish(walletId, agentId, { tokens: [{ token: "USDC", perPayment: "5", daily: "10", weekly: null, monthly: null }, { token: "EURC", perPayment: "20", daily: "40", weekly: "100", monthly: "300" }], recipients: [{ address: shop, label: "Hotel supplier" }], contracts: [], expiresAt: new Date(Date.now() + 9 * 86_400_000).toISOString() });
 
   // A lying API: another address in place of the wallet's.

@@ -1,11 +1,12 @@
 "use client";
 
-import { compilePolicy, predictRoles, predictSafe, readSafe, readTokenBalance, roleKey, safeProblems, safeSaltNonce } from "@wally/shared";
+import { compilePolicy, hasApprovals, predictRoles, predictSafe, readSafe, readTokenBalance, roleKey, safeProblems, safeSaltNonce } from "@wally/shared";
 import { useCallback, useEffect, useState } from "react";
 import { type PublicClient, formatUnits, isAddressEqual } from "viem";
 import { BrandIcon } from "@/components/brand-icon";
-import { type Agent, type DelegationState, type LivePolicy, type OwnerAction, type Policy, type Transaction, type User, type Wallet, type WalletEvent, ApiError, api } from "@/lib/api";
+import { type Agent, type Approval, type DelegationState, type LivePolicy, type OwnerAction, type Policy, type Transaction, type User, type Wallet, type WalletEvent, ApiError, api } from "@/lib/api";
 import { type BrowserWallet, chain, explain } from "@/lib/browser-wallet";
+import { Approvals } from "./approvals";
 import { AddressLine, Button, ExplorerLink, Message, Pill, Status, useAction, useNewest, when } from "./parts";
 import { PolicyForm } from "./policy-form";
 import { Budgets, Payments, Rules, Versions } from "./policy-view";
@@ -43,6 +44,7 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
   const [policy, setPolicy] = useState<LivePolicy | null>(null);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [editing, setEditing] = useState(false);
   const deployed = wallet.status === "deployed";
   const trusted = addressesMatch(wallet, user);
@@ -65,13 +67,14 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
         api<LivePolicy>("GET", `/wallets/${wallet.id}/policy`).catch((e) => { if (e instanceof ApiError && e.status === 404) return null; throw e; }),
       ]).then(([d, all, live]) => { if (isNewest("delegation")) { setDelegation(d); setPolicies(all.data); setPolicy(live); } }) : null,
       deployed ? api<{ data: Transaction[] }>("GET", `/wallets/${wallet.id}/transactions`).then((t) => { if (isNewest("transactions")) setTransactions(t.data); }) : null,
+      deployed ? api<{ data: Approval[] }>("GET", `/approvals?walletId=${wallet.id}`).then((a) => { if (isNewest("approvals")) setApprovals(a.data); }) : null,
       api<{ data: WalletEvent[] }>("GET", `/wallets/${wallet.id}/events`).then((e) => { if (isNewest("events")) setEvents(e.data); }),
     ]).then(() => { if (isNewest("error")) setError(""); }, (e) => { if (isNewest("error")) setError(explain(e)); });
     await Promise.all([own, fromApi]);
   }, [wallet.id, wallet.address, wallet.chainId, user.address, deployed, newest]);
 
   const inFlight = delegation?.ownerActions.find((a) => a.status === "queued" || a.status === "submitted") ?? null;
-  const waiting = inFlight !== null || transactions.some((t) => t.status === "queued" || t.status === "submitted"); // a boolean, because each load creates a new object and would restart the timer at once
+  const waiting = inFlight !== null || transactions.some((t) => t.status === "queued" || t.status === "submitted") || approvals.some((a) => a.status === "APPROVED" || a.status === "EXECUTING"); // a boolean, because each load creates a new object and would restart the timer at once
   useEffect(() => {
     const first = setTimeout(load, 0);
     const timer = setInterval(load, waiting ? 3_000 : 15_000);
@@ -89,6 +92,14 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
   if (!trusted) {
     return <section className={styles.card}><h2>{wallet.name}</h2><Message text="This wallet's address does not match its owner. Do not send money to it, and contact the people who run this site." /></section>;
   }
+
+  const pending = approvals.filter((a) => a.status === "PENDING").length;
+  const approvalSection = deployed && (approvals.length > 0 || (policy && hasApprovals(compilePolicy(wallet.chainId, policy.rules)))) && (
+    <section className={styles.card} aria-labelledby="approvals-heading">
+      <div className={styles.head}><h2 id="approvals-heading">Your approval</h2>{pending > 0 && <Pill tone="amber">{pending} waiting</Pill>}</div>
+      <Approvals approvals={approvals} policies={policies} wallet={wallet} user={user} app={app} apps={apps} onChoose={onChoose} onChanged={refresh} />
+    </section>
+  );
 
   return (
     <div className={styles.detail}>
@@ -118,6 +129,8 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
         {wallet.onChainProblem && <Message text="Something about this wallet changed outside Wally. Check its owners and modules before sending money to it." />}
         <Message text={message || error} />
       </section>
+
+      {pending > 0 && approvalSection /* first, because it waits for the owner */}
 
       {deployed && (
         <section className={styles.card} aria-labelledby="agent-heading">
@@ -172,6 +185,8 @@ export function WalletDetail({ wallet, user, agents, app, apps, onChoose, onChan
         </section>
       )}
 
+      {pending === 0 && approvalSection}
+
       {deployed && policies.length > 0 && (
         <section className={styles.card} aria-labelledby="payments-heading">
           <h2 id="payments-heading">Payments</h2>
@@ -197,7 +212,10 @@ const eventNames: Record<string, string> = {
   "policy.created": "Policy drafted", "policy.active": "Policy in force", "policy.failed": "Policy change failed", "policy.budget_changed": "Policy change stopped because the agent had just paid",
   "policy.disable_requested": "Switching off requested", "policy.disabled": "Spending switched off", "policy.disable_failed": "Switching off failed",
   "transaction.allowed": "Payment allowed", "transaction.rejected": "Payment rejected", "transaction.signed": "Agent signed a payment", "transaction.confirmed": "Payment confirmed", "transaction.failed": "Payment failed",
-  "transaction.direct": "Payment made without asking Wally", "wallet.rules_changed_outside": "Rules changed outside Wally",
+  "transaction.direct": "Payment made without asking Wally", "transaction.needs_approval": "Payment needs your approval",
+  "approval.requested": "Agent asked for your approval", "approval.approved": "You approved a request", "approval.rejected": "You rejected a request", "approval.expired": "Request for approval expired",
+  "approval.cancelled": "Request for approval cancelled", "approval.execution_attempted": "Approved transaction sent", "approval.executed": "Approved transaction done", "approval.failed": "Approved transaction failed",
+  "wallet.rules_changed_outside": "Rules changed outside Wally",
   "delegation.requested": "Agent link requested", "delegation.active": "Agent linked", "delegation.failed": "Agent link failed",
   "delegation.revocation_requested": "Removal requested", "delegation.revoked": "Agent access removed", "delegation.revocation_failed": "Removal failed",
   "delegation.check_signed": "Agent started an access check", "delegation.check_confirmed": "Agent proved its access", "delegation.check_failed": "Agent access check failed",

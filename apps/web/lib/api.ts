@@ -1,4 +1,4 @@
-import type { Decision, PolicyProblem, PolicyRules, TokenSymbol, Window } from "@wally/shared";
+import type { Budget as Limit, Decision, PolicyProblem, PolicyRules, SafeTx, TokenSymbol } from "@wally/shared";
 import type { Address, Hex } from "viem";
 
 export type Delegation = {
@@ -20,12 +20,18 @@ export type Policy = {
   status: "awaiting_signature" | "submitted" | "active" | "disabled" | "superseded" | "revoked" | "failed" | "cancelled";
   failureCode: string | null; changedOutsideWally: boolean; createdAt: string; activatedAt: string | null; endedAt: string | null;
 };
-export type Budget = { window: Window; limit: string; spent: string; reserved: string; available: string; resetsAt: string };
-export type LivePolicy = Policy & { budgets: { token: TokenSymbol; balance: string; windows: Budget[] }[] };
+export type Budget = { window: Limit; limit: string; spent: string; reserved: string; available: string; resetsAt: string };
+export type LivePolicy = Policy & { budgets: { token: TokenSymbol; balance: string; windows: Budget[]; withoutApproval: Budget | null }[] };
 export type Transaction = {
-  id: string; policyVersion: number | null; source: "api" | "direct"; type: string; token: string | null; to: string | null; amount: string | null; data: string | null;
-  status: "rejected" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired";
+  id: string; agentId: string | null; approvalId: string | null; policyVersion: number | null; source: "api" | "direct"; type: string; token: string | null; to: string | null; amount: string | null; data: string | null;
+  status: "rejected" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired" | "awaiting_approval" | "cancelled";
   decision: Decision | null; failureCode: string | null; signatureLive: boolean; txHash: Hex | null; createdAt: string;
+};
+export type Approval = {
+  id: string; walletId: string; transactionId: string; agentId: string; agentName: string; agentAddress: Address; policyVersion: number;
+  call: { to: Address; data: Hex; value: string }; decision: Decision; reason: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "EXECUTING" | "EXECUTED" | "FAILED" | "CANCELLED";
+  expiresAt: string; createdAt: string; signedUntil: string | null; failureCode: string | null; txHash: Hex | null; signatureLive: boolean;
 };
 export type Wallet = {
   id: string; name: string; chainId: number; network: string; ownerAddress: Address; address: Address; rolesAddress: Address;
@@ -35,6 +41,9 @@ export type Wallet = {
 export type Agent = { id: string; slug: string; name: string; signerAddress: Address; status: "active" | "disabled"; walletId: string | null };
 export type User = { id: string; address: Address };
 export type Prepared = { safeTx: Record<string, string | number>; safeTxHash: Hex };
+const BIGINTS = ["value", "safeTxGas", "baseGas", "gasPrice", "nonce"];
+/** JSON has no large integers, so the API sends them as text. */
+export const parseSafeTx = (json: Prepared["safeTx"]) => Object.fromEntries(Object.entries(json).map(([k, v]) => [k, BIGINTS.includes(k) ? BigInt(v) : v])) as SafeTx;
 export type WalletEvent = { id: string; type: string; createdAt: string };
 
 export class ApiError extends Error {

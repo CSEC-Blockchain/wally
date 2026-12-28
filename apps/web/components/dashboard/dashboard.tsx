@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Logo } from "@/components/logo";
-import { type Agent, ApiError, type User, type Wallet, api } from "@/lib/api";
+import { type Agent, type Approval, ApiError, type User, type Wallet, api } from "@/lib/api";
 import { type BrowserWallet, explain, network, signIn, watchWallets } from "@/lib/browser-wallet";
-import { Button, Field, Message, Status, short, useAction, useNewest } from "./parts";
+import { Button, Field, Message, Pill, Status, short, useAction, useNewest } from "./parts";
 import { WalletDetail } from "./wallet-detail";
 import styles from "./dashboard.module.css";
 
@@ -84,6 +84,7 @@ type WalletsProps = { user: User; app: BrowserWallet | null; apps: BrowserWallet
 function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [waiting, setWaiting] = useState<string[]>([]); // the wallet of each request that waits for the owner
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
@@ -92,9 +93,9 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const reload = useCallback(async () => {
     const isNewest = newest();
     try {
-      const [w, a] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents")]);
+      const [w, a, r] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents"), api<{ data: Approval[] }>("GET", "/approvals?open=true&limit=100")]);
       if (!isNewest("wallets")) return;
-      setWallets(w.data); setAgents(a.data); setError("");
+      setWallets(w.data); setAgents(a.data); setWaiting(r.data.filter((x) => x.status === "PENDING").map((x) => x.walletId)); setError("");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onSignedOut();
       else if (isNewest("wallets")) setError(explain(e));
@@ -122,7 +123,7 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
               {wallets.map((w) => (
                 <li key={w.id}>
                   <button type="button" aria-current={!creating && w.id === current?.id ? "true" : undefined} onClick={() => { setSelected(w.id); setCreating(false); }}>
-                    <span>{w.name}</span><Status wallet={w} />
+                    <span>{w.name}</span>{waiting.includes(w.id) ? <Pill tone="amber">Asks you</Pill> : <Status wallet={w} />}
                   </button>
                 </li>
               ))}

@@ -42,9 +42,10 @@ export type RpcFault = "none" | "down" | "send-fails" | "send-lands-but-reply-lo
 
 /** Sits in front of the local chain so that a test can break the RPC the way real ones break. */
 async function faultyRpc(target: string) {
-  const state = { fault: "none" as RpcFault, sends: [] as Hex[] };
+  const state = { fault: "none" as RpcFault, sends: [] as Hex[], before: null as null | ((body: string) => Promise<unknown>) };
   const server: Server = createServer(async (req, res) => {
     let body = ""; for await (const chunk of req) body += chunk;
+    await state.before?.(body);
     const isSend = body.includes("eth_sendRawTransaction");
     if (isSend) state.sends.push(JSON.parse(body).params[0]);
     const broken = state.fault === "down" || (isSend && state.fault !== "none");
@@ -64,7 +65,7 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
   if (madeDatabase.status === "rejected") { if (!live && madeFork.status === "fulfilled") madeFork.value.stop(); throw madeDatabase.reason; } // or the fork outlives the tests
   if (madeFork.status === "rejected") { await madeDatabase.value.drop(); throw madeFork.reason; }
   const database = madeDatabase.value, fork = madeFork.value;
-  const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[] }, url: live.url, stop() {} } : await faultyRpc(fork.url);
+  const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[], before: null }, url: live.url, stop() {} } : await faultyRpc(fork.url);
   const config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
   const chain = createChain(config);
   const { db } = database;
