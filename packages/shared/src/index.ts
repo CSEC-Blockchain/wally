@@ -1,5 +1,6 @@
 export * from "./abi";
 export * from "./account";
+export * from "./approval";
 export * from "./chain";
 export * from "./decode";
 export * from "./delegation";

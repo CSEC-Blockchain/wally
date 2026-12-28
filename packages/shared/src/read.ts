@@ -2,9 +2,11 @@ import { type Address, type Hex, type PublicClient, getAddress, isAddressEqual, 
 import { erc20Abi, rolesAbi, safeAbi } from "./abi";
 import { predictRoles } from "./account";
 import { type Contracts, type TokenSymbol, getNetwork } from "./chain";
-import { type LinkParams, type RoleKind, type RoleRef, encodeConditions, encodeRoleCall, linkConditions, linkRoleKey, roleKey } from "./delegation";
-import { type Allowances, type CompiledPolicy, WINDOWS, budgetKey, budgetKeys, encodePolicyCall, encodeTransfer, policyFunctions, windowNames } from "./policy";
-import { type RevertReason, decodeRevert, revertData } from "./decode";
+import { type LinkParams, type RoleKind, type RoleRef, encodeConditions, encodeRoleCall, heldRoles, linkConditions, linkRoleKey } from "./delegation";
+import { type Call } from "./account";
+import { encodeApprovedCall } from "./approval";
+import { type Allowances, type CompiledPolicy, PERIODS, budgetKey, budgetKeys, encodePolicyCall, encodeTransfer, policyRoles, windowNames } from "./policy";
+import { type RevertExplanation, type RevertReason, decodeRevert, explainRevert, revertData } from "./decode";
 
 /** Pins reads to the block a receipt came from. A node that does not have it yet errors instead of answering from the past. */
 export type At = { blockNumber?: bigint };
@@ -101,6 +103,24 @@ export async function probeDelegation(client: PublicClient, p: ProbeTarget, at: 
   }
 }
 
+/** Asks the chain whether the policy lets the owner approve this call now. The Safe holds the role, so the question comes from its address. */
+export async function probeApproval(client: PublicClient, p: { chainId: number; safe: Address; version: number; call: Call }, at: At = {}): Promise<"allowed" | RevertExplanation> {
+  try {
+    const { data } = await client.call({ account: p.safe, to: predictRoles(p.chainId, p.safe), data: encodeApprovedCall(p.version, p.call), ...at });
+    // A call to an address without code also succeeds, but answers nothing.
+    if (data !== pad("0x1")) return "no_access";
+    return "allowed";
+  } catch (error) {
+    const data = revertData(error);
+    if (data === undefined) throw error;
+    return explainRevert(data);
+  }
+}
+
+/** Whether the wallet still holds the approval role of a policy version. */
+export const holdsApprovalRole = async (client: PublicClient, p: ProbeTarget, at: At = {}) =>
+  p.kind === "policy" && (await probeApproval(client, { ...p, version: p.roleNumber, call: encodeTransfer(p.chainId, p.approved?.token ?? "USDC", p.approved?.to ?? p.owner, 0n) }, at)) !== "no_access";
+
 /** Checks from its events that a transaction installed exactly the link we expected and no other permission. */
 export function linkMatchesLogs(logs: Log[], p: Pick<LinkParams, "chainId" | "safe" | "owner" | "agent" | "roleNumber" | "expiresAt">): boolean {
   const roles = predictRoles(p.chainId, p.safe);
@@ -128,15 +148,16 @@ export const permissionEvents = (chainId: number, safe: Address, logs: Log[]) =>
 
 /** Checks from its events that a transaction installed exactly this policy, removed exactly these roles, and changed nothing else. */
 export function policyMatchesLogs(logs: Log[], p: { chainId: number; safe: Address; agent: Address; version: number; policy: CompiledPolicy; removes: RoleRef[] }): boolean {
-  const key = roleKey("policy", p.version);
-  const functions = policyFunctions(p.chainId, p.policy);
+  const installed = policyRoles(p);
   const budgets = budgetKeys(p.policy);
   const text = (...parts: unknown[]) => parts.join("|").toLowerCase();
-  const assignment = (r: RoleRef, member: boolean) => text("assign", r.agent, roleKey(r.kind, r.roleNumber), member);
   const expected = [
-    ...p.removes.map((r) => assignment(r, false)), assignment({ kind: "policy", agent: p.agent, roleNumber: p.version }, true),
-    ...[...new Set(functions.map((f) => f.target))].map((t) => text("target", key, t)),
-    ...functions.map((f) => text("function", key, f.target, f.selector, encodeConditions(f.conditions), 0)),
+    ...p.removes.flatMap((r) => heldRoles(p.safe, r)).map((h) => text("assign", h.member, h.key, false)),
+    ...installed.flatMap(({ key, member, functions }) => [
+      text("assign", member, key, true),
+      ...[...new Set(functions.map((f) => f.target))].map((t) => text("target", key, t)),
+      ...functions.map((f) => text("function", key, f.target, f.selector, encodeConditions(f.conditions), 0)),
+    ]),
   ];
   const actual: string[] = [];
   for (const e of permissionEvents(p.chainId, p.safe, logs)) {
@@ -146,7 +167,7 @@ export function policyMatchesLogs(logs: Log[], p: { chainId: number; safe: Addre
       case "ScopeFunction": actual.push(text("function", e.args.roleKey, e.args.targetAddress, e.args.selector, encodeConditions(e.args.conditions), e.args.options)); break;
       case "SetAllowance": {
         const b = budgets.find((x) => x.key === e.args.allowanceKey);
-        if (!b || e.args.maxRefill !== b.limit || e.args.refill !== b.limit || e.args.balance > b.limit || e.args.period !== BigInt(WINDOWS[b.window])) return false;
+        if (!b || e.args.maxRefill !== b.limit || e.args.refill !== b.limit || e.args.balance > b.limit || e.args.period !== BigInt(PERIODS[b.window])) return false;
         break;
       }
       default: return false;
@@ -159,7 +180,7 @@ export function policyMatchesLogs(logs: Log[], p: { chainId: number; safe: Addre
 export async function readAllowances(client: PublicClient, chainId: number, safe: Address, at: At = {}): Promise<Allowances> {
   const roles = predictRoles(chainId, safe);
   if (!(await client.getCode({ address: roles, ...at }))) return {};
-  const keys = (Object.keys(getNetwork(chainId).tokens) as TokenSymbol[]).flatMap((t) => windowNames.map((w) => budgetKey(t, w)));
+  const keys = (Object.keys(getNetwork(chainId).tokens) as TokenSymbol[]).flatMap((t) => ([...windowNames, "alone"] as const).map((w) => budgetKey(t, w)));
   const rows = await Promise.all(keys.map((key) => client.readContract({ address: roles, abi: rolesAbi, functionName: "allowances", args: [key], ...at })));
   return Object.fromEntries(rows.map(([refill, maxRefill, period, balance, timestamp], i) => [keys[i], { refill, maxRefill, period: Number(period), balance, timestamp: Number(timestamp) }]));
 }
@@ -167,7 +188,7 @@ export async function readAllowances(client: PublicClient, chainId: number, safe
 /** Whether every limit in the policy is the one the chain now enforces. */
 export const limitsMatch = (policy: CompiledPolicy, allowances: Allowances) => budgetKeys(policy).every((b) => {
   const a = allowances[b.key];
-  return a !== undefined && a.maxRefill === b.limit && a.refill === b.limit && a.period === WINDOWS[b.window];
+  return a !== undefined && a.maxRefill === b.limit && a.refill === b.limit && a.period === PERIODS[b.window];
 });
 
 export const readTokenBalance = (client: PublicClient, chainId: number, token: TokenSymbol, account: Address, at: At = {}): Promise<bigint> =>

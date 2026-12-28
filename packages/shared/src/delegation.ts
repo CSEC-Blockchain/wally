@@ -12,6 +12,8 @@ import { getNetwork } from "./chain";
  * - "link" permits exactly one call, a transfer of 0 USDC to the wallet's owner, until an expiry time.
  *   It proves the delegation works on-chain and can move no money.
  * - "policy" permits spending within limits (policy.ts).
+ *
+ * A policy with approvals has a second role that the wallet itself holds, so only the owner's signature can use it (approval.ts).
  */
 
 export const TRANSFER = toFunctionSelector("transfer(address,uint256)");
@@ -27,6 +29,8 @@ export type RoleRef = { kind: RoleKind; agent: Address; roleNumber: number };
 const PREFIX = { link: "link-", policy: "agent-v" } as const;
 /** A new number every time, because the key is part of what the agent signs: old signatures never fit a new role. */
 export const roleKey = (kind: RoleKind, number: number): Hex => stringToHex(`${PREFIX[kind]}${number}`, { size: 32 });
+/** The role an approved payment runs under. The Safe holds it, never the agent. */
+export const approvalRoleKey = (version: number): Hex => stringToHex(`approved-v${version}`, { size: 32 });
 export const linkRoleKey = (number: number): Hex => roleKey("link", number);
 
 export function parseRoleKey(key: Hex): { kind: RoleKind; roleNumber: number } | null {
@@ -56,10 +60,18 @@ export type LinkParams = {
   rolesDeployed: boolean; moduleEnabled: boolean;
 };
 
-export const encodeAssignment = (roles: Address, r: RoleRef, member: boolean): Call => ({
-  to: roles,
-  data: encodeFunctionData({ abi: rolesAbi, functionName: "assignRoles", args: [r.agent, [roleKey(r.kind, r.roleNumber)], [member]] }),
-});
+export const encodeAssignment = (roles: Address, member: Address, key: Hex, on: boolean): Call =>
+  ({ to: roles, data: encodeFunctionData({ abi: rolesAbi, functionName: "assignRoles", args: [member, [key], [on]] }) });
+
+/**
+ * Every role that must go for an agent's access to end. The approval role is always included for a policy, even one
+ * without approvals, so that a removal can never leave it behind. Removing a role nobody holds does nothing.
+ */
+export const heldRoles = (safe: Address, r: RoleRef): { member: Address; key: Hex }[] => [
+  { member: r.agent, key: roleKey(r.kind, r.roleNumber) },
+  ...(r.kind === "policy" ? [{ member: safe, key: approvalRoleKey(r.roleNumber) }] : []),
+];
+export const encodeRemoval = (roles: Address, safe: Address, r: RoleRef): Call[] => heldRoles(safe, r).map((h) => encodeAssignment(roles, h.member, h.key, false));
 
 /** One owner signature that installs Roles if needed and gives the agent its narrow role. */
 export function encodeLinkAgent(p: LinkParams, nonce: bigint): SafeTx {
@@ -70,18 +82,20 @@ export function encodeLinkAgent(p: LinkParams, nonce: bigint): SafeTx {
   const calls: Call[] = [];
   if (!p.rolesDeployed) calls.push(encodeRolesDeployment(p.chainId, p.safe));
   if (!p.moduleEnabled) calls.push({ to: p.safe, data: encodeFunctionData({ abi: safeAbi, functionName: "enableModule", args: [roles] }) });
-  if (p.replaces) calls.push(encodeAssignment(roles, p.replaces, false));
+  if (p.replaces) calls.push(...encodeRemoval(roles, p.safe, p.replaces));
   calls.push(
     { to: roles, data: encodeFunctionData({ abi: rolesAbi, functionName: "scopeTarget", args: [roleKey, usdc] }) },
     { to: roles, data: encodeFunctionData({ abi: rolesAbi, functionName: "scopeFunction", args: [roleKey, usdc, TRANSFER, linkConditions(p.chainId, p.owner, p.expiresAt), 0] }) },
-    encodeAssignment(roles, { kind: "link", agent: p.agent, roleNumber: p.roleNumber }, true),
+    encodeAssignment(roles, p.agent, roleKey, true),
   );
   return buildSafeTx({ to: contracts.multiSendCallOnly.address, data: encodeMultiSend(calls) }, nonce, 1);
 }
 
-/** Works for either kind of role. */
+/** Works for either kind of role. It depends on nothing else, so it always works. */
 export function encodeRevokeAgent(p: { chainId: number; safe: Address; agent: Address; roleNumber: number; kind?: RoleKind }, nonce: bigint): SafeTx {
-  return buildSafeTx(encodeAssignment(predictRoles(p.chainId, p.safe), { kind: p.kind ?? "link", agent: p.agent, roleNumber: p.roleNumber }, false), nonce);
+  const calls = encodeRemoval(predictRoles(p.chainId, p.safe), p.safe, { kind: p.kind ?? "link", agent: p.agent, roleNumber: p.roleNumber });
+  if (calls.length === 1) return buildSafeTx(calls[0]!, nonce);
+  return buildSafeTx({ to: getNetwork(p.chainId).contracts.multiSendCallOnly.address, data: encodeMultiSend(calls) }, nonce, 1);
 }
 
 /** The call an agent is allowed to make. `amount` and `to` exist only so tests and probes can try forbidden values. */
