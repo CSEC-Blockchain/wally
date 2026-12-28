@@ -105,7 +105,7 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Product and technical specification | Complete, open for review |
 | Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
-| Human approvals | Built, and tested with real contract code on a local copy of Base Sepolia. Not yet run on the live network, which needs one more contract deployed |
+| Human approvals | Built, and tested with real contract code on a local copy of Base Sepolia. The contract is deployed, but no approval has run on the live network yet |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
 | Mainnet | Not planned until an external security review is complete |
