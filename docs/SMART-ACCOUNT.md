@@ -38,7 +38,7 @@ Base Sepolia, chain ID **84532**. Code presence at each address was checked by R
 | EURC (6 decimals, [listed by Circle](https://developers.circle.com/stablecoins/eurc-contract-addresses)) | `0x808456652fdb597867f38412077A9182bf77359F` |
 | Wally budget check | `0x18852142BD3d28C0Ed2594098c99319707a022bd` ([deployment](https://sepolia.basescan.org/tx/0x01968f5a2d670b552beee2cce3636e2f1071773935e245064431f60f4e9b81ee), 2026-12-26) |
 
-| Wally approval check | `0x374f7A1022820cE06EF3F5B7027Daba700122bC9`. **Not deployed yet**: the address follows from its code |
+| Wally approval check | `0x374f7A1022820cE06EF3F5B7027Daba700122bC9` ([deployment](https://sepolia.basescan.org/tx/0x01b46f4b1909a659c7aa7ace9277ed225c2decd10bb42ee3ee883707506b3c24), 2026-12-28) |
 
 The code uses these from one place, `packages/shared/src/chain.ts`, together with the expected code hash of each. The API and worker refuse to start if the chain ID or any hash differs. The four Safe hashes match those Safe publishes. The Roles mastercopy's source is not verified on the Base Sepolia explorer, so its hash proves only that the code has not changed since we recorded it.
 
@@ -280,7 +280,7 @@ During Phase 0 the design was run with `eth_simulateV1` against the live Base Se
 
 **Tested on the fork but not live:** limits refilling, a policy reaching its end date, approved contract methods, and a payment landing during a limit change.
 
-**Phase 3** (2026-12-28) ran approvals on a **local fork** only. Nothing was sent to the live network, and `ApprovalCheck` is not deployed there. 16 fork tests call the contracts directly, without Wally's API.
+**Phase 3** (2026-12-28) ran approvals on a **local fork** only. `ApprovalCheck` is [deployed on Base Sepolia](https://sepolia.basescan.org/tx/0x01b46f4b1909a659c7aa7ace9277ed225c2decd10bb42ee3ee883707506b3c24) (107,192 gas) with the expected code, but no approval has run there yet. 16 fork tests call the contracts directly, without Wally's API.
 
 | Behaviour, contracts called directly | Result |
 |---|---|
