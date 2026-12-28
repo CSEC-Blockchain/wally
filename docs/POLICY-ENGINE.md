@@ -2,7 +2,7 @@
 
 A policy states what an agent may spend, whom it may pay, which contracts it may call, and until when. The wallet's own contracts enforce it, so it holds even if the agent never talks to Wally.
 
-> **Status.** Everything here is implemented except [§9](#9-designed-but-not-built). Approvals have run only on a local copy of Base Sepolia, not on the live network. Live results for the rest are in [SMART-ACCOUNT §10](SMART-ACCOUNT.md#10-what-has-been-verified). Test funds only: nothing has been audited.
+> **Status.** Everything here is implemented except [§9](#9-designed-but-not-built). Live-network results are in [SMART-ACCOUNT §10](SMART-ACCOUNT.md#10-what-has-been-verified). Test funds only: nothing has been audited.
 
 ## 1. Two evaluators, one policy
 
@@ -146,7 +146,7 @@ Any code from rows 1 and 2 gives `INSUFFICIENT_PERMISSION`; otherwise an ended p
 | **Agreement** | Both files run one table of cases through the evaluator and the contracts and fails if they differ |
 | API with real Postgres and contracts | `apps/api/test/policy.integration.test.ts`, `approvals.integration.test.ts` |
 | Browser | `apps/web/e2e/dashboard.mts` |
-| Live Base Sepolia | `pnpm --filter @wally/api verify-live-policy`. Does not cover approvals |
+| Live Base Sepolia | `pnpm --filter @wally/api verify-live-policy`, `verify-live-approvals` |
 
 ## 9. Designed but not built
 

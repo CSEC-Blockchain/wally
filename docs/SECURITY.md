@@ -4,7 +4,7 @@ Wally builds on Safe and Zodiac Roles. **That does not make Wally secure.** Safe
 
 Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally software), **Operational** (people and process).
 
-> **Status.** Implemented: wallets, spending policies, agent payments, human approvals, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Approvals have not run on the live network. Webhooks and project keys are still a design, and what is said about them below describes the intention.
+> **Status.** Implemented: wallets, spending policies, agent payments, human approvals, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Webhooks and project keys are still a design, and what is said about them below describes the intention.
 
 ## 1. Trust assumptions
 
