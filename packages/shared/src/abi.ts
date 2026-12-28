@@ -61,3 +61,9 @@ export const budgetCheckAbi = parseAbi([
   "function check(address roles, bytes32 key, uint128 expectedBalance, uint64 expectedTimestamp) view",
   "error BudgetChanged(bytes32 key, uint128 balance, uint64 timestamp)",
 ]);
+
+export const approvalCheckAbi = parseAbi([
+  "function check(bytes32 request, address agent, uint256 policyVersion, uint256 deadline)",
+  "event ApprovalUsed(address indexed wallet, bytes32 indexed request, address indexed agent, uint256 policyVersion)",
+  "error ApprovalExpired(uint256 deadline)",
+]);

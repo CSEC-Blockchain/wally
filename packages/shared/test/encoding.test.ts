@@ -3,7 +3,7 @@ import { getSafeL2SingletonDeployment, getProxyFactoryDeployment, getMultiSendCa
 import { type Address, concat, encodeFunctionData, zeroHash } from "viem";
 import { describe, expect, test } from "vitest";
 import { UnsafeTransactionError, buildSafeTx, decodeRevert, describeSafeTx, encodeLinkAgent, encodeMultiSend, encodeRevokeAgent, getNetwork, normalizeSignature, predictRoles, safeAbi, type SafeTx } from "../src";
-import { BUDGET_CHECK_CREATION_CODE, EXPIRY_CONDITION_CREATION_CODE } from "../src/bytecode";
+import { APPROVAL_CHECK_CREATION_CODE, BUDGET_CHECK_CREATION_CODE, EXPIRY_CONDITION_CREATION_CODE } from "../src/bytecode";
 import { account } from "./fork";
 
 const chainId = 84532;
@@ -23,7 +23,7 @@ describe("pinned addresses", () => {
       expect(ours.codeHash).toBe(theirs!.deployments.canonical!.codeHash);
     }
   });
-  test.each([["ExpiryCondition", EXPIRY_CONDITION_CREATION_CODE], ["BudgetCheck", BUDGET_CHECK_CREATION_CODE]])("%s bytecode is the compiled contract", (name, code) => {
+  test.each([["ExpiryCondition", EXPIRY_CONDITION_CREATION_CODE], ["BudgetCheck", BUDGET_CHECK_CREATION_CODE], ["ApprovalCheck", APPROVAL_CHECK_CREATION_CODE]])("%s bytecode is the compiled contract", (name, code) => {
     const artifact = JSON.parse(readFileSync(new URL(`../../../contracts/out/${name}.sol/${name}.json`, import.meta.url), "utf8"));
     expect(code).toBe(artifact.bytecode.object);
   });
