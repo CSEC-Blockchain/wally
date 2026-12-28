@@ -1,5 +1,6 @@
 import { type Address, isAddressEqual, zeroAddress } from "viem";
 import type { PublicClient } from "viem";
+import { cancelApprovals } from "./approval-state";
 import { type User, hashSecret, newSecret } from "./auth";
 import { fromChain } from "./chain";
 import { type Db, address, audit, bytes, newId, transaction, violated } from "./db";
@@ -47,7 +48,9 @@ export async function createAgent(db: Db, chain: PublicClient, user: User, input
 
 export async function disableAgent(db: Db, user: User, id: string) {
   await transaction(db, async (tx) => {
+    await tx.query("SELECT FROM wallets WHERE id IN (SELECT wallet_id FROM approvals WHERE agent_id = $1) ORDER BY id FOR KEY SHARE", [id]);
     const done = await tx.query("UPDATE agents SET status = 'disabled', updated_at = now() WHERE id = $1 AND project_id = $2 AND status = 'active'", [id, user.projectId]);
+    if (done.rowCount) await cancelApprovals(tx, { agentId: id }, "agent_disabled", { type: "user", id: user.userId });
     if (done.rowCount) await audit(tx, { projectId: user.projectId, type: "agent.disabled", actor: { type: "user", id: user.userId }, data: { agentId: id } });
   });
   return getAgent(db, user.projectId, id);

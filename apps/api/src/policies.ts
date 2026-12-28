@@ -1,4 +1,4 @@
-import { type AllowanceState, type PolicyRules, WINDOWS, type Window, accrue, budgetKeys, compilePolicy, getNetwork, parsePolicy, readAllowances, readTokenBalance } from "@wally/shared";
+import { type AllowanceState, PERIODS, type PolicyRules, accrue, budgetKeys, compilePolicy, getNetwork, parsePolicy, readAllowances, readTokenBalance } from "@wally/shared";
 import { type PublicClient, formatUnits } from "viem";
 import type { User } from "./auth";
 import { fromChain } from "./chain";
@@ -49,12 +49,14 @@ export async function getPolicyVersion(db: Db, user: User, walletId: string, ver
   return onePolicy(db, walletId, "p.version = $2", version);
 }
 
-/** Amounts already promised to payments that have not finished. */
-export async function readReservations(q: Queryable, walletId: string): Promise<Record<string, bigint>> {
+type Reserved = Record<string, { total: bigint; alone: bigint }>;
+/** Amounts already promised to payments that have not finished. One the owner approved does not count toward what the agent may pay alone. */
+export async function readReservations(q: Queryable, walletId: string): Promise<Reserved> {
   const { rows } = await q.query(
-    `SELECT token, sum(amount)::text AS total FROM transactions WHERE wallet_id = $1 AND token IS NOT NULL
-     AND (status IN ('queued', 'submitted') OR (status = 'awaiting_signature' AND sign_by > now())) GROUP BY token`, [walletId]);
-  return Object.fromEntries(rows.map((r) => [r.token, BigInt(r.total)]));
+    `SELECT t.token, sum(t.amount)::text AS total, coalesce(sum(t.amount) FILTER (WHERE a.id IS NULL), 0)::text AS alone
+     FROM transactions t LEFT JOIN approvals a ON a.transaction_id = t.id WHERE t.wallet_id = $1 AND t.token IS NOT NULL
+     AND (t.status IN ('queued', 'submitted') OR (t.status = 'awaiting_signature' AND t.sign_by > now()) OR a.status IN ('APPROVED', 'EXECUTING')) GROUP BY t.token`, [walletId]);
+  return Object.fromEntries(rows.map((r) => [r.token, { total: BigInt(r.total), alone: BigInt(r.alone) }]));
 }
 
 export type Budgets = Awaited<ReturnType<typeof readBudgets>>;
@@ -62,7 +64,7 @@ export type Budgets = Awaited<ReturnType<typeof readBudgets>>;
  * What is left, from the Roles contract itself at one block.
  * Reservations must be read before this. A payment that finishes in between is then counted twice, never missed.
  */
-export async function readBudgets(chain: PublicClient, wallet: WalletRow, rules: PolicyRules, reserved: Record<string, bigint>) {
+export async function readBudgets(chain: PublicClient, wallet: WalletRow, rules: PolicyRules, reserved: Reserved) {
   const policy = compilePolicy(wallet.chain_id, rules);
   const block = await chain.getBlock();
   const at = { blockNumber: block.number };
@@ -75,13 +77,14 @@ export async function readBudgets(chain: PublicClient, wallet: WalletRow, rules:
   return {
     at, now, allowances, policy,
     tokens: policy.tokens.map((t, i) => {
-      const hold = reserved[t.token] ?? 0n;
+      const held = reserved[t.token] ?? { total: 0n, alone: 0n };
       const windows = budgetKeys(policy).filter((b) => b.token === t.token).map((b) => {
         const a: AllowanceState = allowances[b.key] ?? { refill: 0n, maxRefill: 0n, period: 0, balance: 0n, timestamp: 0 };
         const { balance, timestamp } = accrue(a, now);
-        return { window: b.window as Window, limit: b.limit, spent: b.limit > balance ? b.limit - balance : 0n, reserved: hold, available: balance > hold ? balance - hold : 0n, resetsAt: timestamp + WINDOWS[b.window] };
+        const hold = b.window === "alone" ? held.alone : held.total;
+        return { window: b.window, limit: b.limit, spent: b.limit > balance ? b.limit - balance : 0n, reserved: hold, available: balance > hold ? balance - hold : 0n, resetsAt: timestamp + PERIODS[b.window] };
       });
-      return { token: t.token, balance: balances[i]!, unreserved: balances[i]! > hold ? balances[i]! - hold : 0n, windows };
+      return { token: t.token, balance: balances[i]!, unreserved: balances[i]! > held.total ? balances[i]! - held.total : 0n, windows };
     }),
   };
 }
@@ -103,7 +106,12 @@ export async function getPolicy(db: Db, chain: PublicClient, caller: Caller, wal
     ...policyView(row), blockNumber: at.blockNumber.toString(), asOf: new Date(now * 1000),
     budgets: tokens.map((t) => {
       const text = (units: bigint) => formatUnits(units, known[t.token].decimals);
-      return { token: t.token, balance: text(t.balance), windows: t.windows.map((w) => ({ window: w.window, limit: text(w.limit), spent: text(w.spent), reserved: text(w.reserved), available: text(w.available), resetsAt: new Date(w.resetsAt * 1000) })) };
+      const windows = t.windows.map((w) => ({ window: w.window, limit: text(w.limit), spent: text(w.spent), reserved: text(w.reserved), available: text(w.available), resetsAt: new Date(w.resetsAt * 1000) }));
+      return {
+        token: t.token, balance: text(t.balance), windows: windows.filter((w) => w.window !== "alone"),
+        /** What the agent may still pay today without asking. Null if the policy sets no such limit, or sets it to zero. */
+        withoutApproval: windows.find((w) => w.window === "alone") ?? null,
+      };
     }),
   };
 }

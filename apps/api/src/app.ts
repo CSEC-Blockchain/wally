@@ -6,6 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import { type Hex, type PublicClient, getAddress, isAddress, isHex } from "viem";
 import { z } from "zod";
 import * as agents from "./agents";
+import * as approvals from "./approvals";
 import { type Agent, type User, authenticate, checkOrigin, createNonce, rateLimiter, requireAgent, requireUser, signIn, signOut } from "./auth";
 import type { Config } from "./config";
 import type { Db } from "./db";
@@ -25,6 +26,10 @@ const transactionRequest = z.strictObject({
   type: z.string().min(1).max(40), token: z.string().max(60).optional(), to: z.string().max(60).optional(), amount: z.string().max(80).optional(),
   data: z.string().max(8194).regex(/^0x([0-9a-fA-F]{2})*$/, "must be hex").optional(),
 });
+/** Text that is shown to the owner. Invisible characters could make it read as something else. */
+const plainText = z.string().trim().min(1).max(500).regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u, "must be one line of visible text");
+const evaluateRequest = transactionRequest.extend({ requireApproval: z.boolean().optional() });
+const createRequest = evaluateRequest.extend({ reason: plainText.optional(), approvalExpiresAt: z.iso.datetime().transform((v) => new Date(v)).optional() });
 const idempotencyKey = (c: Context<Env>) => {
   const key = c.req.header("idempotency-key");
   if (!key || !/^[\w-]{8,100}$/.test(key)) throw new ApiError(400, "idempotency_key_required", "Send an Idempotency-Key header of 8 to 100 letters, digits, hyphens or underscores.");
@@ -153,10 +158,11 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
   v1.get("/wallets/:id/policy", async (c) => c.json(await policies.getPolicy(db, chain, c.var.caller, id(c))));
   v1.post("/wallets/:id/policy/disable", async (c) => c.json(await policies.disablePolicy(db, requireUser(c), id(c)), 201));
 
-  v1.post("/wallets/:id/transactions/evaluate", async (c) => c.json(await transactions.evaluateTransaction(db, chain, c.var.caller, id(c), await body(c, transactionRequest))));
+  v1.post("/wallets/:id/transactions/evaluate", async (c) => c.json(await transactions.evaluateTransaction(db, chain, c.var.caller, id(c), await body(c, evaluateRequest))));
   v1.post("/wallets/:id/transactions", async (c) => {
     const agent = requireAgent(c);
-    const { created, body: result } = await transactions.createTransaction(db, chain, agent, id(c), idempotencyKey(c), await body(c, transactionRequest));
+    const { reason, approvalExpiresAt, ...request } = await body(c, createRequest);
+    const { created, body: result } = await transactions.createTransaction(db, chain, agent, id(c), idempotencyKey(c), request, { reason, approvalExpiresAt });
     return c.json(result, created ? 201 : 200);
   });
   v1.get("/wallets/:id/transactions", async (c) => { const q = parse(page, c.req.query()); return c.json(await transactions.listTransactions(db, c.var.caller, id(c), q.limit, q.cursor)); });
@@ -166,6 +172,23 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
     limit(`pay:${agent.agentId}`, 120, 3600); // each one costs the relayer gas
     return c.json(await transactions.signTransaction(db, agent, id(c), (await body(c, z.strictObject({ signature: hexOf(65) }))).signature), 202);
   });
+
+  v1.get("/approvals", async (c) => {
+    const q = parse(page.extend({ walletId: z.string().max(40).optional(), open: z.stringbool().optional() }), c.req.query());
+    return c.json(await approvals.listApprovals(db, c.var.caller, q));
+  });
+  v1.get("/approvals/:id", async (c) => c.json(await approvals.getApproval(db, c.var.caller, id(c))));
+  // Only a signed-in owner decides. An agent's key is refused here before anything is looked up.
+  v1.post("/approvals/:id/prepare", async (c) => c.json(await approvals.prepareApproval(db, chain, requireUser(c), id(c))));
+  v1.post("/approvals/:id/approve", async (c) => {
+    const user = requireUser(c);
+    return c.json(await approvals.approve(db, chain, user, id(c), await body(c, z.strictObject({ safeTxHash: hexOf(32), signature: hexOf(65) }))), 202);
+  });
+  v1.post("/approvals/:id/reject", async (c) => {
+    const user = requireUser(c);
+    return c.json(await approvals.reject(db, user, id(c), (await body(c, z.strictObject({ note: plainText.optional() }))).note ?? null));
+  });
+  v1.post("/approvals/:id/cancel", async (c) => c.json(await approvals.cancelApproval(db, c.var.caller, id(c))));
 
   v1.get("/owner-actions/:id", async (c) => c.json(await delegations.getOwnerAction(db, requireUser(c), id(c))));
   v1.post("/owner-actions/:id/prepare", async (c) => c.json(await delegations.prepareOwnerAction(db, chain, requireUser(c), id(c))));

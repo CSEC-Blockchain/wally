@@ -4,6 +4,7 @@ import {
   recoverSafeSigner, safeProblems, safeTypedData, normalizeSignature,
 } from "@wally/shared";
 import { type Hex, type PublicClient, hashTypedData, isAddressEqual } from "viem";
+import { cancelApprovals } from "./approval-state";
 import type { Agent, User } from "./auth";
 import { fromChain } from "./chain";
 import { type Db, type Queryable, address, audit, bytes, enqueue, hex, newId, transaction, violated } from "./db";
@@ -16,7 +17,7 @@ const CHECK_MINUTES = 15;
 
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 
-export type ActionKind = "link_agent" | "revoke_agent" | "install_policy" | "disable_policy";
+export type ActionKind = "link_agent" | "revoke_agent" | "install_policy" | "disable_policy" | "approve_transaction";
 /** The owner asked to take access away and has not cancelled. Wally stops relaying from this moment. */
 export const OPEN_REMOVAL = "o.kind IN ('revoke_agent', 'disable_policy') AND o.status IN ('awaiting_signature', 'queued', 'submitted')";
 
@@ -97,7 +98,7 @@ export async function getDelegation(db: Db, chain: PublicClient, caller: Caller,
   const current = rows.find((d) => d.status === "active") ?? rows.find((d) => d.failure_code === "verification_failed") ?? rows.find((d) => d.status === "disabled");
   const pending = rows.find((d) => ["awaiting_signature", "submitted"].includes(d.status));
   const { rows: actions } = await db.query(
-    `SELECT o.*, ${lastTx("o.id")} FROM owner_actions o WHERE o.wallet_id = $1 AND o.status IN ('awaiting_signature', 'queued', 'submitted') ORDER BY o.created_at DESC`, [walletId]);
+    `SELECT o.*, ${lastTx("o.id")} FROM owner_actions o WHERE o.wallet_id = $1 AND o.kind <> 'approve_transaction' AND o.status IN ('awaiting_signature', 'queued', 'submitted') ORDER BY o.created_at DESC`, [walletId]);
   const onChain = current ? await fromChain(async () => {
     const block = await chain.getBlock();
     const probe = await probeDelegation(chain, forProbe(wallet, current), { blockNumber: block.number });
@@ -120,6 +121,8 @@ export async function requestRemoval(db: Db, user: User, walletId: string, kind:
     const { rows: [d] } = await tx.query(`SELECT d.* FROM delegations d WHERE d.wallet_id = $1 AND (${REVOCABLE} OR d.status = 'disabled') ORDER BY d.status = 'active' DESC, d.status = 'disabled', d.created_at DESC LIMIT 1`, [walletId]);
     if (kind === "disable_policy" && (d?.kind !== "policy" || d.status !== "active")) throw conflict("nothing_to_disable", "This wallet has no policy in force.");
     if (!d) throw conflict("nothing_to_revoke", "No agent has access to this wallet.");
+    // Taking access away comes before anything the agent asked for, also if the owner already signed it.
+    await cancelApprovals(tx, { walletId }, "access_ending", { type: "user", id: user.userId });
     const { rows: [open] } = await tx.query(`SELECT o.id, o.kind, o.status FROM owner_actions o WHERE o.delegation_id = $1 AND ${OPEN_REMOVAL} FOR UPDATE`, [d.id]);
     if (open && (open.kind === kind || open.status !== "awaiting_signature")) return getOwnerAction(tx, user, open.id);
     if (open) await tx.query("UPDATE owner_actions SET status = 'cancelled', updated_at = now() WHERE id = $1", [open.id]);
@@ -146,13 +149,29 @@ export const getOwnerAction = async (q: Queryable, user: User, id: string) => ac
 /** The kinds that give access. The others take it away. */
 export const installs = (kind: ActionKind) => kind === "link_agent" || kind === "install_policy";
 
+/** Approvals have their own endpoints, which check the request again. */
+const changesAccess = (action: { kind: ActionKind }) => {
+  if (action.kind === "approve_transaction") throw conflict("use_approval", "Decide on this request through its approval.");
+};
 const wrongStatus = () => conflict("owner_action_wrong_status", "This action was already signed, finished or cancelled.");
 export const serializeSafeTx = (tx: SafeTx) => Object.fromEntries(Object.entries(tx).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
 export const parseSafeTx = (json: any): SafeTx => ({ ...json, ...Object.fromEntries(["value", "safeTxGas", "baseGas", "gasPrice", "nonce"].map((k) => [k, BigInt(json[k])])) });
 
+/** The wallet's state on-chain, or an error if it is not one that the owner should sign for. */
+export async function readExpected(chain: PublicClient, wallet: WalletRow) {
+  const [chainId, address_, owner] = [wallet.chain_id as number, address(wallet.address), address(wallet.owner_address)];
+  const [safe, roles] = await fromChain(() => Promise.all([readSafe(chain, address_), readRoles(chain, chainId, address_)]));
+  const problems = safeProblems(chainId, address_, owner, safe);
+  if (!safe.deployed || problems.length || (roles.deployed && !roles.controlledBySafe)) {
+    throw conflict("wallet_unexpected_state", `The wallet on-chain is not in the expected state (${problems.join(", ") || "roles_not_controlled_by_safe"}).`);
+  }
+  return { safe, roles };
+}
+
 /** Builds the exact transaction to sign, using the Safe's state right now. */
 export async function prepareOwnerAction(db: Db, chain: PublicClient, user: User, id: string) {
   const action = await actionRow(db, user, id);
+  changesAccess(action);
   if (action.status !== "awaiting_signature") throw wrongStatus();
   const wallet = await findWallet(db, user, action.wallet_id);
   const { rows: [d] } = await db.query(`${DELEGATION} WHERE d.id = $1`, [action.delegation_id]);
@@ -160,11 +179,7 @@ export async function prepareOwnerAction(db: Db, chain: PublicClient, user: User
   const removes = earlier.map((r) => ({ kind: r.kind as RoleKind, agent: address(r.signer_address), roleNumber: r.role_number as number }));
   if (installs(action.kind) && d.expires_at.getTime() < Date.now()) throw conflict("delegation_expired", "The chosen end time has passed. Cancel this and start again.");
   const base = forProbe(wallet, d);
-  const [safe, roles, allowances] = await fromChain(() => Promise.all([readSafe(chain, base.safe), readRoles(chain, base.chainId, base.safe), readAllowances(chain, base.chainId, base.safe)]));
-  const problems = safeProblems(base.chainId, base.safe, base.owner, safe);
-  if (!safe.deployed || problems.length || (roles.deployed && !roles.controlledBySafe)) {
-    throw conflict("wallet_unexpected_state", `The wallet on-chain is not in the expected state (${problems.join(", ") || "roles_not_controlled_by_safe"}).`);
-  }
+  const [{ safe, roles }, allowances] = await Promise.all([readExpected(chain, wallet), fromChain(() => readAllowances(chain, base.chainId, base.safe))]);
   const setup = { rolesDeployed: roles.deployed, moduleEnabled: safe.modules.length > 0 };
   const tx = !installs(action.kind) ? encodeRevokeAgent(base, safe.nonce)
     : d.rules ? encodeInstallPolicy({ ...base, ...setup, version: d.role_number, policy: compilePolicy(base.chainId, d.rules), allowances, removes }, safe.nonce)
@@ -178,6 +193,7 @@ export async function prepareOwnerAction(db: Db, chain: PublicClient, user: User
 
 export async function signOwnerAction(db: Db, chain: PublicClient, user: User, id: string, input: { safeTxHash: Hex; signature: Hex }) {
   const seen = await actionRow(db, user, id);
+  changesAccess(seen);
   const wallet = await findWallet(db, user, seen.wallet_id);
   if (seen.status !== "awaiting_signature") throw wrongStatus();
   if (!seen.safe_tx || hex(seen.safe_tx_hash) !== input.safeTxHash.toLowerCase()) throw conflict("safe_nonce_stale", "The transaction changed. Review and sign it again.");
@@ -210,6 +226,7 @@ export async function signOwnerAction(db: Db, chain: PublicClient, user: User, i
 export async function cancelOwnerAction(db: Db, user: User, id: string) {
   return transaction(db, async (tx) => {
     const action = await actionRow(tx, user, id, "FOR UPDATE OF o");
+    changesAccess(action);
     if (action.status !== "awaiting_signature") throw wrongStatus();
     await tx.query("UPDATE owner_actions SET status = 'cancelled', updated_at = now() WHERE id = $1", [id]);
     if (installs(action.kind)) await tx.query("UPDATE delegations SET status = 'cancelled', ended_at = now(), updated_at = now() WHERE id = $1", [action.delegation_id]);

@@ -1,5 +1,6 @@
-import { erc20Abi, findToken, getNetwork, permissionEvents, rolesAbi, safeAbi } from "@wally/shared";
-import { type Hex, type Log, type PublicClient, decodeFunctionData, formatUnits, isAddressEqual, parseEventLogs, size } from "viem";
+import { getNetwork, permissionEvents, readTransfer, rolesAbi, safeAbi } from "@wally/shared";
+import { type Hex, type Log, type PublicClient, formatUnits, isAddressEqual, parseEventLogs, size } from "viem";
+import { cancelApprovals, lockWallet } from "./approval-state";
 import { type Db, type Queryable, address, audit, bytes, enqueue, newId, transaction } from "./db";
 import type { WalletRow } from "./wallets";
 
@@ -7,13 +8,6 @@ import type { WalletRow } from "./wallets";
 const RANGE = 200n;
 /** Read again on every pass, because a node can answer before it has indexed its newest blocks. Recording is idempotent. */
 const OVERLAP = 20n;
-
-function readTransfer(data: Hex) {
-  try {
-    const { functionName, args } = decodeFunctionData({ abi: erc20Abi, data });
-    return functionName === "transfer" ? { to: args[0], amount: args[1] } : null;
-  } catch { return null; }
-}
 
 /**
  * Finds what happened without Wally: payments an agent made by calling the contracts itself, and changes to a wallet's rules.
@@ -50,8 +44,10 @@ export function createScanner({ db, chain, chainId, confirmations }: { db: Db; c
   async function recordCalls(tx: Queryable, w: WalletRow, hash: Hex, logs: Log[]) {
     const [safe, roles] = [address(w.address), address(w.roles_address)];
     const signed = parseEventLogs({ abi: rolesAbi, eventName: "HashExecuted", logs: logs.filter((l) => isAddressEqual(l.address, roles)) });
+    const own = parseEventLogs({ abi: safeAbi, eventName: ["SafeModuleTransaction", "ExecutionSuccess"], logs: logs.filter((l) => isAddressEqual(l.address, safe)) });
     let after = -1;
-    for (const e of parseEventLogs({ abi: safeAbi, eventName: "SafeModuleTransaction", logs: logs.filter((l) => isAddressEqual(l.address, safe)) })) {
+    for (const [i, e] of own.entries()) {
+      if (e.eventName !== "SafeModuleTransaction") continue;
       // Roles announces a signed payload just before the Safe runs it. An agent calling directly announces none.
       const payload = signed.findLast((h) => h.logIndex < e.logIndex && h.logIndex > after)?.args.hash;
       after = e.logIndex;
@@ -70,22 +66,40 @@ export function createScanner({ db, chain, chainId, confirmations }: { db: Db; c
           continue;
         }
       }
-      await recordDirect(tx, w, hash, e.args, where);
+      // The Safe announces a transaction signed by the owner right after what it ran.
+      const next = own[i + 1];
+      const byOwner = !payload && next?.eventName === "ExecutionSuccess" ? next.args.txHash : null;
+      if (byOwner && await recordApproval(tx, w, hash, byOwner)) continue;
+      await recordDirect(tx, w, hash, e.args, where, byOwner !== null);
     }
   }
 
-  async function recordDirect(tx: Queryable, w: WalletRow, hash: Hex, call: { to: Hex; data: Hex }, where: unknown[]) {
-    const symbol = findToken(chainId, call.to);
-    const transfer = symbol && readTransfer(call.data);
-    const request = transfer ? { type: "transfer", token: symbol, to: transfer.to, amount: formatUnits(transfer.amount, tokens[symbol].decimals) }
+  /** A payment the owner approved. Returns false if Wally did not prepare that transaction. */
+  async function recordApproval(tx: Queryable, w: WalletRow, hash: Hex, safeTxHash: Hex): Promise<boolean> {
+    await lockWallet(tx, w.id);
+    const { rows: [known] } = await tx.query("SELECT id, transaction_id, status, failure_code, tx_hash FROM approvals WHERE wallet_id = $1 AND safe_tx_hash = $2 FOR UPDATE", [w.id, bytes(safeTxHash)]);
+    if (!known) return false;
+    if (!known.tx_hash) await tx.query("UPDATE approvals SET tx_hash = $2, updated_at = now() WHERE id = $1", [known.id, bytes(hash)]);
+    // While the worker is sending it, the worker records the result. Otherwise someone else sent the owner's signature.
+    if (!["APPROVED", "FAILED", "CANCELLED", "EXPIRED"].includes(known.status) || known.failure_code === "verification_failed") return true;
+    await tx.query("UPDATE approvals SET status = 'EXECUTED', failure_code = NULL, settled_at = now(), updated_at = now() WHERE id = $1", [known.id]);
+    await tx.query("UPDATE owner_actions SET status = 'confirmed', failure_code = NULL, signature = NULL, updated_at = now() WHERE approval_id = $1 AND safe_tx_hash = $2", [known.id, bytes(safeTxHash)]);
+    await audit(tx, { projectId: w.project_id, walletId: w.id, type: "approval.executed", actor: { type: "system" }, data: { approvalId: known.id, transactionId: known.transaction_id, txHash: hash, was: known.status, note: "submitted outside Wally" } });
+    return true;
+  }
+
+  async function recordDirect(tx: Queryable, w: WalletRow, hash: Hex, call: { to: Hex; data: Hex }, where: unknown[], byOwner: boolean) {
+    const transfer = readTransfer(chainId, call);
+    const symbol = transfer?.token;
+    const request = transfer ? { type: "transfer", token: symbol, to: transfer.to, amount: formatUnits(transfer.amount, tokens[transfer.token].decimals) }
       : { type: "call", to: call.to, data: size(call.data) <= 4096 ? call.data : call.data.slice(0, 10) };
     const { rows: [d] } = await tx.query("SELECT id, agent_id FROM delegations WHERE wallet_id = $1 AND activated_at IS NOT NULL ORDER BY activated_at DESC LIMIT 1", [w.id]);
     const id = newId("txn");
     const { rowCount } = await tx.query(
       `INSERT INTO transactions (id, wallet_id, delegation_id, agent_id, source, request, token, amount, status, tx_hash, log_index, block_number, settled_at)
        VALUES ($1, $2, $3, $4, 'direct', $5, $6, $7, 'confirmed', $8, $9, $10, now()) ON CONFLICT (tx_hash, log_index) DO NOTHING`,
-      [id, w.id, d?.id ?? null, d?.agent_id ?? null, request, transfer ? symbol : null, transfer ? transfer.amount.toString() : null, ...where]);
-    if (rowCount) await audit(tx, { projectId: w.project_id, walletId: w.id, type: "transaction.direct", actor: { type: "system" }, data: { transactionId: id, txHash: hash } });
+      [id, w.id, d?.id ?? null, byOwner ? null : d?.agent_id ?? null, request, transfer ? symbol : null, transfer ? transfer.amount.toString() : null, ...where]);
+    if (rowCount) await audit(tx, { projectId: w.project_id, walletId: w.id, type: "transaction.direct", actor: { type: "system" }, data: { transactionId: id, txHash: hash, byOwner } });
   }
 
   async function recordRuleChanges(tx: Queryable, w: WalletRow, hash: Hex, logs: Log[]) {
@@ -96,6 +110,7 @@ export function createScanner({ db, chain, chainId, confirmations }: { db: Db; c
     const ours = await tx.query("SELECT WHERE EXISTS (SELECT FROM chain_submissions WHERE tx_hash = $1) OR EXISTS (SELECT FROM owner_actions WHERE safe_tx_hash = ANY($2::bytea[]))", [bytes(hash), executed]);
     const seen = await tx.query("SELECT FROM audit_events WHERE wallet_id = $1 AND type = 'wallet.rules_changed_outside' AND data->>'txHash' = $2", [w.id, hash]);
     if (ours.rowCount || seen.rowCount) return;
+    await cancelApprovals(tx, { walletId: w.id }, "rules_changed", { type: "system" });
     await tx.query("UPDATE delegations SET rules_changed_at = now(), updated_at = now() WHERE wallet_id = $1 AND status = 'active'", [w.id]);
     await audit(tx, { projectId: w.project_id, walletId: w.id, type: "wallet.rules_changed_outside", actor: { type: "system" }, data: { txHash: hash, changes: [...new Set(changes.map((e) => e.eventName))] } });
     await enqueue(tx, "refresh_wallet", w.id);

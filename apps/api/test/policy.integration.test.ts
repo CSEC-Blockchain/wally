@@ -272,7 +272,7 @@ describe("duplicates and races", () => {
   test("an unsigned request gives its money back after five minutes", async () => {
     const { human, wallet, agent } = await setup();
     const { body } = await agent.request(wallet.id, pay("5"));
-    await h.db.query("UPDATE transactions SET sign_by = now() - interval '1 second' WHERE id = $1", [body.id]);
+    await h.ownerDb.query("UPDATE transactions SET sign_by = now() - interval '1 second' WHERE id = $1", [body.id]);
     expect((await human.as("GET", `/transactions/${body.id}`)).body.status).toBe("expired");
     expect(code(await agent.as("POST", `/transactions/${body.id}/signature`, { signature: await agent.signPayload(body.typedData) }))).toEqual([409, "transaction_expired"]);
     expect(await budget(human, wallet.id)).toMatchObject({ reserved: "0", available: "10" });
