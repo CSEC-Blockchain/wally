@@ -1,0 +1,21 @@
+{
+  "name": "@wally/example-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "new-key": "tsx --env-file-if-exists=.env src/new-key.ts",
+    "check": "tsx --env-file-if-exists=.env src/check.ts",
+    "pay": "tsx --env-file-if-exists=.env src/pay.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wally/shared": "workspace:*",
+    "tsx": "4.23.16",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "~6.0.3"
+  }
+}

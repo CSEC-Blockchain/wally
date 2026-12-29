@@ -109,6 +109,25 @@ importers:
         specifier: 0.8.28
         version: 0.8.28
 
+  examples/agent-payment:
+    dependencies:
+      '@wally/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
+      viem:
+        specifier: 2.58.15
+        version: 2.58.15(typescript@6.0.3)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^22
+        version: 22.20.8
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
   packages/shared:
     dependencies:
       viem:
