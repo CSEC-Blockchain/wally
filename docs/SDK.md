@@ -2,6 +2,8 @@
 
 Illustrative design. The package does not exist yet.
 
+Until it does, [`examples/agent-payment`](../examples/agent-payment/README.md) is a working agent that uses the API directly. `src/wally.ts` in it already follows sections 4 to 6 for payments: it rebuilds what it signs from the caller's own request, retries with the same key and returns refusals as results. It pins the wallet's address in its settings, and requires `@wally/shared` from this repository.
+
 ## 1. Responsibilities
 
 | The SDK does | The SDK does not |
