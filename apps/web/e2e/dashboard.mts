@@ -2,11 +2,12 @@
  * Drives the dashboard in a real browser. Everything behind it is real too: the API, the worker, Postgres and the
  * contracts, on a local copy of Base Sepolia. Only the wallet app is a stand-in, and it signs with a real key.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { type Page, chromium } from "playwright";
 import { type Hex, encodeFunctionData, hexToString, parseAbi } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { agentTypedData, approvalKey, attachAgentSignature, checkSalt, compilePolicy, encodeApproval, encodeInstallPolicy, encodePolicyCall, encodeTransfer, predictRoles, readAllowances } from "@wally/shared";
 import { account, startHarness } from "../../api/test/harness";
 
@@ -84,6 +85,15 @@ try {
   const { page, errors } = await openAs(human);
   const requests: number[] = [];
   page.on("request", (r) => { if (r.url().includes("/api/wally/")) requests.push(Date.now()); });
+  /**
+   * This script does in a minute what takes a person an hour. If that has used up most of the 300 requests that the API
+   * allows in a minute, this waits for the next minute. Like the API, it counts from the first request of each one.
+   */
+  const pace = async () => {
+    let start = 0, count = 0;
+    for (const t of requests) { if (t > start + 60_000) { start = t; count = 0; } count++; }
+    if (count > 150) await new Promise((r) => setTimeout(r, Math.max(0, start + 61_000 - Date.now())));
+  };
   const headers = (await page.goto(`${URL}/app`))!.headers();
   check("no other site may frame the dashboard", headers["content-security-policy"] === "frame-ancestors 'none'");
   await visible(page, "Test Wallet");
@@ -104,7 +114,7 @@ try {
   await press(page, "Deploy wallet");
   check("deployment finishes by itself and ownership is confirmed on-chain", await visible(page, "Only owner, confirmed on-chain", 30_000));
 
-  const agent = account(), shop = account().address;
+  const agentKey = generatePrivateKey(), agent = privateKeyToAccount(agentKey), shop = account().address;
   await as.fund(`0x${row.address}`);
   const setLimits = async (each: string, day: string) => { await page.getByLabel("USDC each payment").fill(each); await page.getByLabel("USDC each day").fill(day); };
   await page.getByLabel("Agent name").fill("Trip planner");
@@ -143,7 +153,7 @@ try {
   const pay = (amount: string, to = shop) => ({ type: "transfer", token: "USDC", to, amount });
   await spender.submit(walletId, pay("4"));
   await spender.submit(walletId, pay("8", account().address));
-  check("a payment and what is left appear by themselves", await visible(page, "6 USDC of 10 left today", 30_000) && await visible(page, /^Paid$/));
+  check("a payment and what is left appear by themselves", await visible(page, "6 USDC of 10 left today", 30_000) && await page.getByRole("region", { name: "Payments" }).getByRole("listitem").getByText(/^Paid$/).first().waitFor().then(() => true, () => false));
   check("a refusal says why", await visible(page, "8 USDC is over the limit of 5 USDC per payment.") && await visible(page, "The policy does not approve that recipient."));
   const roles = predictRoles(84532, `0x${row.address}`), data = encodePolicyCall(1, encodeTransfer(84532, "USDC", shop, 1_000_000n)), salt = checkSalt("direct");
   await h.fork.send(attachAgentSignature(roles, data, salt, await agent.signTypedData(agentTypedData(84532, roles, data, salt))));
@@ -153,6 +163,70 @@ try {
   await page.getByText("Stop the agent without Wally").click();
   check("shows what is needed to act without Wally", await visible(page, "Module to remove"));
   await shoot(page, "5-policy");
+
+  // The owner connects the agent from the dashboard alone, with nothing but what is on screen.
+  await press(page, "API keys and setup");
+  check("the agent's page can be linked to", page.url().includes(`agent=${agentId}`) && await visible(page, "Connect your agent"));
+  await page.getByLabel("Key name").fill("Laptop");
+  await press(page, "Create key");
+  await visible(page, "Copy this now");
+  const settings = Object.fromEntries((await page.getByLabel("settings for the agent", { exact: true }).innerText()).trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  const command = (await page.getByLabel("command to pay", { exact: true }).innerText()).trim();
+  await shoot(page, "11-agent-key");
+  check("the agent's page fits its window", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await press(page, "I have saved it");
+  check("a key is shown once", !(await page.content()).includes(settings.WALLY_AGENT_KEY!) && await visible(page, "Never used"));
+  const example = (args: string[], env = {}) => new Promise<{ code: number; out: string }>((done) => execFile("pnpm", args, { cwd: "../..", env: { ...process.env, AGENT_SIGNER_KEY: agentKey, ...settings, ...env } }, (e, out, err) => done({ code: e ? 1 : 0, out: out + err })));
+  const checked = await example(["--filter", "@wally/example-agent", "check"]);
+  check("the example agent connects with the settings shown", checked.code === 0 && checked.out.includes("5 of 10 daily"), checked.out);
+  const paid = await example(command.split(" ").slice(1)), again = await example(command.split(" ").slice(1));
+  check("the command shown makes a real payment", paid.code === 0 && paid.out.includes("Paid."), paid.out);
+  const idOf = (out: string) => /txn_\w+/.exec(out)?.[0];
+  check("running it again does not pay again", again.code === 0 && idOf(again.out) === idOf(paid.out), again.out);
+  const refused = await example(["--filter", "@wally/example-agent", "pay", "--to", shop, "--amount", "8", "--key", "too-much-1"]);
+  check("the example explains a refusal", refused.code === 1 && refused.out.includes("8 USDC is over the limit of 5 USDC per payment."), refused.out);
+  await page.reload();
+  check("the page says when a key was used", await visible(page, /^Last used/));
+  await shoot(page, "12-agent");
+  await press(page, "Revoke Laptop");
+  await visible(page, "Revoked keys (1)");
+  const locked = await example(["--filter", "@wally/example-agent", "check"]);
+  check("a revoked key stops working", locked.code === 1 && locked.out.includes("unauthenticated"), locked.out);
+  await page.goBack();
+  check("the back button returns to the wallet", await visible(page, "Agent spending"));
+
+  // Trying a payment out, and finding one again.
+  const tester = page.getByRole("region", { name: "Test a payment" });
+  const tryOut = async (amount: string, answer: string) => {
+    await tester.getByLabel("Test amount").fill(amount);
+    await tester.getByRole("button", { name: "Check" }).click();
+    return tester.getByText(answer).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  };
+  const stored = async () => (await h.db.query("SELECT FROM transactions")).rowCount;
+  const storedBefore = await stored();
+  check("a test says what would be paid", await tryOut("1", "Would be paid"));
+  check("a test says what would be refused, and why", await tryOut("6", "Would be refused") && await tester.getByText("6 USDC is over the limit of 5 USDC per payment.").isVisible());
+  check("a test stores nothing", await stored() === storedBefore);
+  const history = page.getByRole("region", { name: "Payments" });
+  const rows = async (n: number) => { for (let i = 0; i < 60; i++) { if (await history.locator("ol > li").count() === n) return true; await page.waitForTimeout(250); } return false; };
+  check("the history shows every payment", await rows(5));
+  await history.getByLabel("Show").selectOption({ label: "Rejected" });
+  check("payments can be filtered", await rows(2));
+  await history.getByLabel("Show").selectOption({ label: "All payments" });
+  await history.getByLabel("Search payments").fill("hotel");
+  await history.getByRole("button", { name: "Search" }).click();
+  check("payments can be found by the recipient's name", await rows(4));
+  await history.getByLabel("Search payments").fill("nobody");
+  await history.getByRole("button", { name: "Search" }).click();
+  check("a name that is not known says so", await visible(page, "No recipient has that name."));
+  await history.getByLabel("Search payments").fill(idOf(paid.out)!);
+  await history.getByRole("button", { name: "Search" }).click();
+  check("a payment can be found by its ID", await rows(1));
+  await history.getByText("Details").click();
+  await shoot(page, "13-history");
+  await history.getByLabel("Search payments").fill("");
+  await history.getByRole("button", { name: "Search" }).click();
+  await rows(5);
 
   // Hold the page in its waiting state. Six endpoints every three seconds is about twelve requests.
   const stopWaiting = await fakeReplies(page, "**/delegation", (body) => ({ ...body, ownerActions: [{ id: "act_x", kind: "revoke_agent", status: "submitted" }] }));
@@ -178,7 +252,7 @@ try {
   let lie: Awaited<ReturnType<typeof forged>> | null = null;
   const stopLying = await fakeReplies(page, "**/prepare", (body) => ({ ...body, ...(lie && { safeTx: lie }) }));
   await press(page, "Review policy");
-  check("the review says what was already spent still counts", await visible(page, "What was already spent still counts: 2 of 7 USDC is left today"));
+  check("the review says what was already spent still counts", await visible(page, "What was already spent still counts: 1 of 7 USDC is left today"));
   const unsignable = () => page.getByRole("button", { name: /Sign with/ }).count().then((n) => n === 0);
   lie = await forged((p) => { p.policy.tokens[0]!.limits.daily = 24_000_000n; });
   await page.reload();
@@ -189,7 +263,7 @@ try {
   stopLying();
   await page.reload();
   await press(page, "Sign with Test Wallet");
-  check("the new version is in force and the old one is kept", await visible(page, "2 USDC of 7 left today", 30_000) && await visible(page, "Version history (2)"));
+  check("the new version is in force and the old one is kept", await visible(page, "1 USDC of 7 left today", 30_000) && await visible(page, "Version history (2)"));
   await page.getByText("Version history (2)").click();
   check("the replaced version can be read", await visible(page, "Replaced"));
 
@@ -300,7 +374,8 @@ try {
   await section.getByRole("button", { name: "Reject" }).click();
   check("a rejected request says so and cannot be approved", await shown("Rejected by you") && await state(second) === "REJECTED" && await section.getByRole("button", { name: "Review and approve" }).count() === 0);
 
-  const third = await ask(pay("7"));
+  await pace();
+  const third = await ask(pay("6"));
   await page.reload();
   await section.getByRole("button", { name: "Review and approve" }).waitFor();
   await h.ownerDb.query("UPDATE approvals SET expires_at = now() WHERE id = $1", [third]);
@@ -308,7 +383,7 @@ try {
   check("an expired request cannot be approved", await shown("This request was not decided in time.") && await page.getByRole("button", { name: /sign with/i }).count() === 0);
   await page.reload();
   check("an expired request says so", await shown(/^Expired$/, "Nobody decided in time."));
-  await ask({ ...pay("6.5"), reason: "Airport transfer" });
+  await ask({ ...pay("5.5"), reason: "Airport transfer" });
   const small = await openAs(human, { width: 375, height: 800 });
   await small.page.goto(`${URL}/app`);
   await press(small.page, "Test Wallet");
@@ -320,6 +395,7 @@ try {
 
   await as.publish(walletId, agentId, { tokens: [{ token: "USDC", perPayment: "5", daily: "10", weekly: null, monthly: null }, { token: "EURC", perPayment: "20", daily: "40", weekly: "100", monthly: "300" }], recipients: [{ address: shop, label: "Hotel supplier" }], contracts: [], expiresAt: new Date(Date.now() + 9 * 86_400_000).toISOString() });
 
+  await pace();
   // A lying API: another address in place of the wallet's.
   const stopSwapping = await fakeReplies(page, "**/wallets?limit=100", (body) => ({ ...body, data: (body.data as object[]).map((w) => ({ ...w, address: agent.address })) }));
   await page.reload();
@@ -343,6 +419,10 @@ try {
   await press(phone.page, "Change policy");
   check("the form fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shoot(phone.page, "7-phone-form");
+  await phone.page.getByRole("button", { name: "Agents" }).click();
+  await visible(phone.page, "Connect your agent");
+  check("the agent's page fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shoot(phone.page, "14-phone-agent");
   await phone.page.getByRole("button", { name: "Sign out" }).click();
   check("signed out", await visible(phone.page, "Sign in with your wallet app"));
 } catch (error) {

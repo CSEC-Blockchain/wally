@@ -2,8 +2,8 @@
 
 import { type Budget, type CompiledPolicy, type PolicyRules, type Window, compilePolicy, getNetwork, windowNames } from "@wally/shared";
 import { formatUnits, isAddressEqual, toFunctionSelector } from "viem";
-import type { LivePolicy, Policy, Transaction } from "@/lib/api";
-import { AddressLine, ExplorerLink, Pill, short, when } from "./parts";
+import type { LivePolicy, Policy } from "@/lib/api";
+import { AddressLine, Pill, when } from "./parts";
 import styles from "./dashboard.module.css";
 
 export const periods: Record<Budget, string> = { daily: "today", weekly: "this week", monthly: "this month", alone: "today without asking you" };
@@ -85,39 +85,9 @@ export function Versions({ policies, chainId }: { policies: Policy[]; chainId: n
   );
 }
 
-const paymentStatus: Record<Transaction["status"], [string, string]> = {
-  rejected: ["Rejected", "red"], awaiting_signature: ["Waiting for the agent", "blue"], queued: ["Sending", "blue"], submitted: ["Sending", "blue"],
-  confirmed: ["Paid", "green"], failed: ["Failed", "red"], expired: ["Not signed in time", "plain"],
-  awaiting_approval: ["Waiting for you", "amber"], cancelled: ["Cancelled", "plain"],
-};
 export const whyFailed: Record<string, string> = {
   over_payment_limit: "It was over the limit per payment.", over_daily_limit: "The daily limit was already used up.", over_weekly_limit: "The weekly limit was already used up.",
   over_monthly_limit: "The monthly limit was already used up.", policy_expired: "The policy ended first.", agent_disabled: "The agent was disabled first.",
   access_ending: "You asked to remove the agent's access first.", no_access: "The wallet no longer accepted this agent.",
   relay_unavailable: "Wally could not reach the network or ran out of test ETH for gas.",
 };
-
-export function Payments({ transactions, names }: { transactions: Transaction[]; names: { address: string; label: string }[] }) {
-  if (!transactions.length) return <p className={styles.muted}>Nothing yet. Payments the agent makes or tries to make appear here, with the reason if one is refused.</p>;
-  return (
-    <ol className={styles.payments}>
-      {transactions.map((t) => {
-        const [text, tone] = t.approvalId && t.status === "expired" ? ["Not approved in time", "plain"] : t.approvalId && t.status === "rejected" ? ["Rejected by you", "plain"] : paymentStatus[t.status];
-        const name = names.find((n) => n.address.toLowerCase() === t.to?.toLowerCase())?.label;
-        const what = t.type === "transfer" ? `${t.amount ?? "?"} ${t.token ?? "?"}` : t.type === "call" ? "Contract call" : t.type;
-        return (
-          <li key={t.id}>
-            <div className={styles.head}>
-              <p><strong className="num">{what}</strong>{t.to && <> to {name || <code title={t.to}>{t.to.length === 42 ? short(t.to) : t.to}</code>}</>}</p>
-              <Pill tone={tone}>{t.type === "call" && t.status === "confirmed" ? "Done" : text}</Pill>
-            </div>
-            {t.decision?.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
-            {t.status === "failed" && <p>{whyFailed[t.failureCode ?? ""] ?? "The network rejected it."} No money moved.{t.signatureLive && !t.approvalId && " It was already signed, so it could still go through while these rules are in force, within their limits."}</p>}
-            {t.source === "direct" && <p>{t.agentId ? "The agent did this without asking Wally first. The same limits applied." : "This was signed with your own key, outside Wally."}</p>}
-            <p className={styles.muted}><time dateTime={t.createdAt}>{when(t.createdAt)}</time>{t.txHash && <ExplorerLink path={`tx/${t.txHash}`}>View transaction</ExplorerLink>}</p>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}

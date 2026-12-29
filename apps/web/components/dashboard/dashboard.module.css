@@ -6,8 +6,10 @@
 .page code { font-family: var(--mono); font-size: 0.86em; }
 
 .main { width: min(1160px, 100% - 48px); margin-inline: auto; padding: 40px 0 80px; }
+.main > .tabs { margin-bottom: 24px; }
+.main > .error { margin-bottom: 16px; }
 .columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 32px; align-items: start; }
-.detail { display: grid; gap: 20px; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 
 .page h1 { font-size: 24px; letter-spacing: -0.03em; line-height: 1.2; }
 .page h2 { font-size: 22px; letter-spacing: -0.025em; line-height: 1.25; }
@@ -68,9 +70,29 @@
 .facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
 .address { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
 .address code, .wrapCode { overflow-wrap: anywhere; }
-.address button { padding: 2px 0; border: 0; background: none; color: var(--green); font-size: 14px; font-weight: 500; cursor: pointer; }
-.address button:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.copy { padding: 2px 0; border: 0; background: none; color: var(--green); font-size: 14px; font-weight: 500; cursor: pointer; }
+.copy:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .link { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-size: 14px; font-weight: 500; }
+
+.tabs { display: flex; gap: 4px; }
+.tabs button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 99px; background: none; color: var(--ink-2); font-size: 15px; font-weight: 500; cursor: pointer; }
+.tabs button:hover { background: rgb(19 40 29 / 0.05); }
+.tabs button[aria-current] { background: var(--green-soft); color: var(--green); }
+
+.card form.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.filters .field { flex: 1 1 150px; }
+.filters .field:has([type="search"], [name="address"]) { flex: 3 1 240px; }
+.filters > button { min-height: 46px; }
+
+.codeBlock { display: flex; align-items: flex-start; overflow: hidden; border-radius: 12px; background: var(--green-deep); color: #e9f0ea; }
+.codeBlock pre { flex: 1; min-width: 0; overflow-x: auto; padding: 14px 16px; font-size: 14px; line-height: 1.6; }
+.codeBlock .copy { flex: none; margin: 8px; padding: 4px 10px; border-radius: 8px; background: #234436; color: #fff; }
+.guide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding-left: 22px; list-style: decimal; }
+.guide > li > * + * { margin-top: 10px; }
+.guide > li::marker { color: var(--ink-3); font-weight: 500; }
+.keys li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.keys li:first-child { border-top: 0; }
+.keys strong { font-weight: 500; overflow-wrap: anywhere; }
 
 .pill { flex: none; padding: 2px 9px; border-radius: 99px; font-size: 13px; font-weight: 500; line-height: 1.5; }
 .plain { background: var(--paper-2); color: var(--ink-2); }

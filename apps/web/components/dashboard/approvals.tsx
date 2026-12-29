@@ -212,12 +212,13 @@ function Decided({ approval, wallet, policies, onChanged }: Pick<Shared, "wallet
 
 /** Requests are decided one at a time. There is no way to approve several at once. */
 export function Approvals({ approvals, ...shared }: Shared & { approvals: Approval[] }) {
+  const [shown, setShown] = useState(10);
   const pending = approvals.filter((a) => a.status === "PENDING"), rest = approvals.filter((a) => a.status !== "PENDING");
   return (
     <>
       {pending.length === 0 && <p className={styles.muted}>Nothing is waiting for you. When the agent wants to do something that needs your approval, it appears here.</p>}
       {pending.length > 0 && <ol className={styles.payments}>{pending.map((a) => <Pending key={a.id} approval={a} {...shared} />)}</ol>}
-      {rest.length > 0 && <><h3>Earlier requests</h3><ol className={styles.payments}>{rest.map((a) => <Decided key={a.id} approval={a} {...shared} />)}</ol></>}
+      {rest.length > 0 && <><h3>Earlier requests</h3><ol className={styles.payments}>{rest.slice(0, shown).map((a) => <Decided key={a.id} approval={a} {...shared} />)}</ol>{rest.length > shown && <Button quiet onClick={() => setShown((n) => n + 20)}>Show more<span className="sr-only"> earlier requests</span></Button>}</>}
     </>
   );
 }

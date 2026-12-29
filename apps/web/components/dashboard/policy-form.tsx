@@ -7,7 +7,7 @@ import { Button, Field, Message, useAction, when } from "./parts";
 import styles from "./dashboard.module.css";
 
 const NEW = "new";
-const slugFor = (name: string) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent"}-${crypto.randomUUID().slice(0, 6)}`;
+export const slugFor = (name: string) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent"}-${crypto.randomUUID().slice(0, 6)}`;
 const limitFields = [["perPayment", "Each payment"], ["daily", "Each day"], ["weekly", "Each week (optional)"], ["monthly", "Each month (optional)"]] as const;
 type Limits = { on: boolean; ask: boolean; aloneEach: string; aloneDay: string; perPayment: string; daily: string; weekly: string; monthly: string };
 type Row = { key: number; label: string; address: string; methods: string; ask: boolean };
