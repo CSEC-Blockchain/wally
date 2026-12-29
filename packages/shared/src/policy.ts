@@ -1,6 +1,6 @@
 import {
-  type AbiFunction, type Address, type Hex, encodeFunctionData, formatUnits, getAddress, isAddress, isAddressEqual, numberToHex, pad, parseAbiItem,
-  parseUnits, stringToHex, toFunctionSelector, toFunctionSignature, zeroAddress,
+  type AbiFunction, type Address, type Hex, encodeFunctionData, formatUnits, getAddress, isAddress, isAddressEqual, keccak256, numberToHex, pad, parseAbiItem,
+  parseUnits, stringToHex, toFunctionSelector, toFunctionSignature, toHex, zeroAddress,
 } from "viem";
 import { z } from "zod";
 import { budgetCheckAbi, erc20Abi, rolesAbi, safeAbi } from "./abi";
@@ -313,6 +313,9 @@ export const encodeTransfer = (chainId: number, token: TokenSymbol, to: Address,
   ({ to: getNetwork(chainId).tokens[token].address, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, amount] }) });
 
 /** What the agent signs, or sends itself, to act under a policy version. */
+/** Ties an agent's signature to one request, so that it can run only once. */
+export const transactionSalt = (transactionId: string): Hex => keccak256(toHex(`wally:transaction:${transactionId}`));
+
 export const encodePolicyCall = (version: number, call: Call): Hex => encodeFunctionData({
   abi: rolesAbi, functionName: "execTransactionWithRole", args: [call.to, 0n, call.data, 0, roleKey("policy", version), true],
 });

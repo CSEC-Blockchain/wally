@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   type Decision, type PolicyRules, type TransactionRequest, agentTypedData, encodePolicyCall, encodeTransfer, evaluate, findToken, limitsMatch,
-  normalizeSignature, parseAmount, predictRoles, probeDelegation, recoverAgentSigner,
+  normalizeSignature, parseAmount, predictRoles, probeDelegation, recoverAgentSigner, transactionSalt,
 } from "@wally/shared";
-import { type Address, type Hex, type PublicClient, getAddress, hashTypedData, isAddressEqual, keccak256, toHex } from "viem";
+import { type Address, type Hex, type PublicClient, getAddress, hashTypedData, isAddressEqual } from "viem";
 import { APPROVAL_TX, approvalLive, approvalStatus, expireApprovals, openApproval } from "./approval-state";
 import type { Agent } from "./auth";
 import { fromChain } from "./chain";
@@ -98,7 +98,7 @@ export function callFor(chainId: number, request: TransactionRequest) {
 export function payloadFor(chainId: number, safe: Address, version: number, id: string, request: TransactionRequest) {
   const roles = predictRoles(chainId, safe);
   const data = encodePolicyCall(version, callFor(chainId, request));
-  const salt = keccak256(toHex(`wally:transaction:${id}`));
+  const salt = transactionSalt(id);
   const typedData = agentTypedData(chainId, roles, data, salt);
   return { roles, data, salt, typedData, hash: hashTypedData(typedData) };
 }
