@@ -38,7 +38,8 @@ export type Wallet = {
   status: "undeployed" | "deploying" | "deployed" | "deploy_failed"; failureCode: string | null; deployTxHash: Hex | null;
   onChainProblem: string | null; createdAt: string;
 };
-export type Agent = { id: string; slug: string; name: string; signerAddress: Address; status: "active" | "disabled"; walletId: string | null };
+export type Agent = { id: string; slug: string; name: string; signerAddress: Address; status: "active" | "disabled"; walletId: string | null; createdAt: string };
+export type AgentKey = { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
 export type User = { id: string; address: Address };
 export type Prepared = { safeTx: Record<string, string | number>; safeTxHash: Hex };
 const BIGINTS = ["value", "safeTxGas", "baseGas", "gasPrice", "nonce"];
@@ -63,4 +64,17 @@ export async function api<T>(method: "GET" | "POST" | "DELETE", path: string, bo
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? "unknown", json?.error?.message ?? "Wally could not be reached. Try again shortly.", json?.error?.details?.fields);
   return json;
+}
+
+/** The newest `count` items of a list, read again from the start each time so that every item shown is current. */
+export async function listUpTo<T>(path: string, count: number, query: Record<string, string> = {}): Promise<{ data: T[]; more: boolean }> {
+  const data: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const search = new URLSearchParams({ ...query, limit: String(Math.min(100, count - data.length)), ...(cursor && { cursor }) });
+    const page: { data: T[]; nextCursor: string | null } = await api("GET", `${path}?${search}`);
+    data.push(...page.data);
+    cursor = page.nextCursor;
+  } while (cursor && data.length < count);
+  return { data, more: cursor !== null };
 }

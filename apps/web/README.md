@@ -1,6 +1,6 @@
 # Wally web
 
-The Wally landing page: Next.js, TypeScript and CSS modules. The dashboard will live here too.
+The Wally landing page and the dashboard at `/app`: Next.js, TypeScript and CSS modules.
 
 Run from the repository root:
 

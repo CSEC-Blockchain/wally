@@ -25,6 +25,25 @@ export function Field({ label, hint, error, ...props }: React.ComponentProps<"in
   );
 }
 
+export function SelectField({ label, children, ...props }: React.ComponentProps<"select"> & { label: string }) {
+  const id = useId();
+  return <div className={styles.field}><label htmlFor={id}>{label}</label><select id={id} {...props}>{children}</select></div>;
+}
+
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className={styles.copy} onClick={() => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
+      {copied ? "Copied" : "Copy"}<span className="sr-only"> {label}</span>
+    </button>
+  );
+}
+
+/** Text to paste into a terminal or a file. */
+export const CodeBlock = ({ text, label }: { text: string; label: string }) => (
+  <div className={styles.codeBlock}><pre tabIndex={0} aria-label={label}><code>{text}</code></pre><CopyButton text={text} label={label} /></div>
+);
+
 export const Message = ({ text }: { text: string }) => <p role="alert" className={styles.error}>{text}</p>;
 
 /** Runs one action at a time and turns whatever goes wrong into a sentence. */
@@ -61,18 +80,16 @@ export const Status = ({ wallet }: { wallet: Wallet }) => <Pill tone={wallet.onC
 export const Pill = ({ tone, children }: { tone: string; children: React.ReactNode }) => <span className={`${styles.pill} ${styles[tone]}`}>{children}</span>;
 
 export function AddressLine({ address, label }: { address: string; label: string }) {
-  const [copied, setCopied] = useState(false);
   return (
     <span className={styles.address}>
       <code>{address}</code>
-      <button type="button" onClick={() => navigator.clipboard.writeText(address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
-        {copied ? "Copied" : "Copy"}<span className="sr-only"> {label}</span>
-      </button>
+      <CopyButton text={address} label={label} />
       <ExplorerLink path={`address/${address}`}>View<span className="sr-only"> {label} on the block explorer</span></ExplorerLink>
     </span>
   );
 }
 
-export const ExplorerLink = ({ path, children }: { path: string; children: React.ReactNode }) => (
-  <a className={styles.link} href={`${network.explorer}/${path}`} target="_blank" rel="noreferrer">{children}<Icon name="out" size={12} /></a>
+export const ExternalLink = ({ href, children }: { href: string; children: React.ReactNode }) => (
+  <a className={styles.link} href={href} target="_blank" rel="noreferrer">{children}<Icon name="out" size={12} /></a>
 );
+export const ExplorerLink = ({ path, children }: { path: string; children: React.ReactNode }) => <ExternalLink href={`${network.explorer}/${path}`}>{children}</ExternalLink>;

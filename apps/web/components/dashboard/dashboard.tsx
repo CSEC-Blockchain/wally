@@ -1,16 +1,22 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Logo } from "@/components/logo";
 import { type Agent, type Approval, ApiError, type User, type Wallet, api } from "@/lib/api";
 import { type BrowserWallet, explain, network, signIn, watchWallets } from "@/lib/browser-wallet";
+import { Agents } from "./agents";
 import { Button, Field, Message, Pill, Status, short, useAction, useNewest } from "./parts";
 import { WalletDetail } from "./wallet-detail";
 import styles from "./dashboard.module.css";
 
 const REMEMBERED = "wally:wallet-app";
+
+/** What is on screen is kept in the address, so a page can be linked to, reloaded and left with the back button. */
+export type Place = { view?: "agents"; wallet?: string; agent?: string };
+const go = (place: Place) => window.history.pushState(null, "", Object.keys(place).length ? `?${new URLSearchParams(place)}` : window.location.pathname);
 
 export function Dashboard() {
   const [apps, setApps] = useState<BrowserWallet[]>([]);
@@ -27,7 +33,7 @@ export function Dashboard() {
   }, []);
 
   const choose = (wallet: BrowserWallet) => { localStorage.setItem(REMEMBERED, wallet.info.rdns); setChosen(wallet.info.rdns); };
-  const signOut = async () => { await api("POST", "/auth/logout").catch(() => {}); setUser(null); };
+  const signOut = async () => { await api("POST", "/auth/logout").catch(() => {}); go({}); setUser(null); };
   const signedOut = useCallback(() => setUser(null), []);
   const app = apps.find((w) => w.info.rdns === chosen) ?? null;
 
@@ -85,7 +91,8 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [waiting, setWaiting] = useState<string[]>([]); // the wallet of each request that waits for the owner
-  const [selected, setSelected] = useState<string | null>(null);
+  const place = useSearchParams();
+  const selected = place.get("wallet"), showAgents = place.get("view") === "agents";
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
 
@@ -110,19 +117,24 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
 
   if (!wallets) return <><p className={styles.muted} role="status">Loading your wallets…</p><Message text={error} /></>;
   const current = wallets.find((w) => w.id === selected) ?? wallets[0];
-  const form = <CreateWallet first={!wallets.length} onCancel={() => setCreating(false)} onCreated={async (w) => { await reload(); setSelected(w.id); setCreating(false); }} />;
+  const missing = selected !== null && current?.id !== selected;
+  const form = <CreateWallet first={!wallets.length} onCancel={() => setCreating(false)} onCreated={async (w) => { await reload(); go({ wallet: w.id }); setCreating(false); }} />;
 
   return (
     <>
-      <Message text={error} />
-      {!wallets.length ? form : (
+      <nav aria-label="Sections" className={styles.tabs}>
+        <button type="button" aria-current={showAgents ? undefined : "page"} onClick={() => { setCreating(false); go({}); }}>Wallets</button>
+        <button type="button" aria-current={showAgents ? "page" : undefined} onClick={() => { setCreating(false); go({ view: "agents" }); }}>Agents</button>
+      </nav>
+      <Message text={error || (!showAgents && missing ? "That wallet does not exist, or another account owns it." : "")} />
+      {showAgents ? <Agents agents={agents} wallets={wallets} user={user} selected={place.get("agent")} onGo={go} onChanged={reload} /> : !wallets.length ? form : (
         <div className={styles.columns}>
           <nav aria-label="Your wallets" className={styles.list}>
             <h1>Your wallets</h1>
             <ul>
               {wallets.map((w) => (
                 <li key={w.id}>
-                  <button type="button" aria-current={!creating && w.id === current?.id ? "true" : undefined} onClick={() => { setSelected(w.id); setCreating(false); }}>
+                  <button type="button" aria-current={!creating && w.id === current?.id ? "true" : undefined} onClick={() => { go({ wallet: w.id }); setCreating(false); }}>
                     <span>{w.name}</span>{waiting.includes(w.id) ? <Pill tone="amber">Asks you</Pill> : <Status wallet={w} />}
                   </button>
                 </li>
@@ -130,7 +142,7 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
             </ul>
             <Button quiet onClick={() => setCreating(true)}>New wallet</Button>
           </nav>
-          {creating ? form : current && <WalletDetail key={current.id} wallet={current} user={user} agents={agents} app={app} apps={apps} onChoose={onChoose} onChanged={reload} />}
+          {creating ? form : current && <WalletDetail key={current.id} wallet={current} user={user} agents={agents} app={app} apps={apps} onChoose={onChoose} onChanged={reload} onGo={go} />}
         </div>
       )}
     </>

@@ -7,6 +7,7 @@ export const links = {
   api: doc("API"),
   architecture: doc("ARCHITECTURE"),
   security: doc("SECURITY"),
+  example: `${repo}/tree/main/examples/agent-payment`,
   policies: doc("POLICY-ENGINE"),
 } as const;
 
