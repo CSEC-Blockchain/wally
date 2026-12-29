@@ -70,6 +70,13 @@ export async function createAgentKey(db: Db, user: User, agentId: string, name: 
   return { ...key, secret };
 }
 
+/** Every key, including revoked ones, so the owner can see what was once given out. */
+export async function listAgentKeys(db: Db, user: User, agentId: string) {
+  await getAgent(db, user.projectId, agentId);
+  const { rows } = await db.query("SELECT id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE project_id = $1 AND agent_id = $2 ORDER BY created_at DESC, id LIMIT 100", [user.projectId, agentId]);
+  return { data: rows.map((r) => ({ id: r.id as string, name: r.name as string, prefix: r.prefix as string, createdAt: r.created_at as Date, lastUsedAt: r.last_used_at as Date | null, revokedAt: r.revoked_at as Date | null })) };
+}
+
 export async function revokeKey(db: Db, user: User, id: string) {
   await transaction(db, async (tx) => {
     const { rowCount } = await tx.query("UPDATE api_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND project_id = $2", [id, user.projectId]);
