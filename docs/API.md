@@ -1,6 +1,6 @@
 # Wally: Backend and API Specification
 
-Base path `/v1`, JSON over HTTPS. **Section 5 lists what is implemented** (Phases 1 and 2). Sections 3 and 4 also describe later phases, and section 5 takes precedence where they differ.
+Base path `/v1`, JSON over HTTPS. **Section 5 lists what is implemented.** Sections 3 and 4 also describe later phases, and section 5 takes precedence where they differ.
 
 ## 1. Conventions
 
@@ -248,11 +248,12 @@ type Approval = {
 | `POST /agents`, `GET /agents`, `GET /agents/{id}` | S | Register and read agents |
 | `POST /agents/{id}/disable` | S | Stops the agent's API keys. `onChainAccess` stays true until revocation |
 | `POST /agents/{id}/api-keys`, `DELETE /api-keys/{id}` | S | Issue (shown once) and revoke agent keys |
+| `GET /agents/{id}/api-keys` | S | The newest 100 keys, revoked ones included: `{ id, name, prefix, createdAt, lastUsedAt, revokedAt }`. Never the secret |
 | `POST /wallets` | S | `{ name, chainId? }` with an `Idempotency-Key` header. Reserves an address, sends nothing. 201, or 200 for a repeat |
 | `GET /wallets`, `GET /wallets/{id}` | S; the second also A | Metadata and deployment status |
 | `POST /wallets/{id}/deploy` | S | 202. Repeating it is harmless |
 | `GET /wallets/{id}/balance` | S, A | `{ usdc, blockNumber, asOf }`, read from the chain on every call |
-| `GET /wallets/{id}/events` | S | The wallet's audit events, newest first |
+| `GET /wallets/{id}/events` | S | `?limit&cursor`. The wallet's audit events, newest first |
 | `POST /wallets/{id}/delegation` | S | `{ agentId, expiresAt }`. Creates a link and the owner action to sign |
 | `GET /wallets/{id}/delegation` | S, A | Stored record plus `onChain`: whether the chain authorises the agent now |
 | `POST /wallets/{id}/delegation/revoke` | S | Creates the revocation for the owner to sign |
@@ -266,7 +267,7 @@ type Approval = {
 | `POST /wallets/{id}/transactions/evaluate` | S, A | A dry run: `{ outcome, reasons, policyVersion }`. Nothing is stored or reserved |
 | `POST /wallets/{id}/transactions` | A | Needs `Idempotency-Key`. Evaluates, records and reserves. 201, or 200 for a repeat. If allowed, returns `typedData` to sign. If the owner has to approve, returns `approvalId`. 409 `approval_exists`, `too_many_approvals`; 422 `invalid_expiry` |
 | `POST /transactions/{id}/signature` | A | `{ signature }`, within 5 minutes. 202 |
-| `GET /wallets/{id}/transactions`, `GET /transactions/{id}` | S, A (own) | Payments with their decision, failure and transaction hash |
+| `GET /wallets/{id}/transactions`, `GET /transactions/{id}` | S, A (own) | Payments with their decision, failure and transaction hash. The list takes `?limit&cursor`, and the filters below |
 
 ```ts
 type WalletStatus = "undeployed" | "deploying" | "deployed" | "deploy_failed";
@@ -283,6 +284,7 @@ type ApprovalOptions = {
 type TransactionStatus = "rejected" | "awaiting_approval" | "cancelled" | "awaiting_signature" | "queued" | "submitted" | "confirmed" | "failed" | "expired";
 ```
 
+- **Filters for the list of payments.** `status` is one or more statuses separated by commas, and matches the status the API shows, including those that come from an approval. `search` is up to 50 payment IDs, addresses or transaction hashes separated by commas, and finds payments that match any of them. Names are not searched, because they belong to the policy: the dashboard turns a name into its addresses first.
 - A request that breaks the policy is **not** an HTTP error. It is recorded with `status: "rejected"` and every reason ([codes](POLICY-ENGINE.md#4-evaluation)). An unknown `type` is answered the same way.
 - `awaiting_approval` means the agent has nothing to sign. It reads the transaction again until its status changes. The amount is not reserved until the owner has signed.
 - For an approved contract method, the call data comes from the agent. The API checks the contract and method, stores it, and shows it to the owner unchanged.

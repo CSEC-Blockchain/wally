@@ -40,6 +40,7 @@ All of these are built, for the test network only.
 - **Spending policies.** Limits per payment, day, week and month in USDC and EURC, approved recipients and contract methods, and an end date.
 - **Human approvals.** Payments above what the agent may make alone wait for the wallet owner's signature. An approval covers one exact transaction, once, and never goes beyond the policy.
 - **Transaction monitoring.** A history of what was requested, what was decided and why.
+- **Agents and keys.** Register an agent, give it an API key, see when the key was last used, and revoke it.
 - **Revocation.** The owner can switch off or remove an agent on-chain, even if Wally is offline.
 
 ## How it works
@@ -82,6 +83,8 @@ const result = await wally.transactions.request({
 });
 ```
 
+Until it exists, [`examples/agent-payment`](examples/agent-payment/README.md) is a working agent that uses the API directly.
+
 See the [SDK](docs/SDK.md) and [API](docs/API.md) specifications.
 
 ## Security
@@ -106,6 +109,8 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Wallets, agent linking, revocation | Built, and [verified with real transactions](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Human approvals | Built, and [verified with a real payment](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
+| Dashboard: agents, API keys, payment tester and history | Built. Not hosted |
+| Example agent | Built, and tested against a local copy of Base Sepolia |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
 | Mainnet | Not planned until an external security review is complete |
@@ -150,6 +155,23 @@ You also need PostgreSQL 16 and a **new** key holding a little Base Sepolia ETH,
 
 The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WALLY_API_URL` that page does not exist.
 
+### Connect an agent
+
+1. Make the agent's own key. This prints its address and keeps the private key on your computer:
+
+   ```bash
+   pnpm --filter @wally/example-agent new-key
+   ```
+
+2. In the dashboard, create and deploy a wallet, and set a spending policy for that address. Send the wallet some test USDC from [Circle's faucet](https://faucet.circle.com).
+3. Open **Agents**, create an API key and add the lines it shows to `examples/agent-payment/.env`.
+4. Check the connection, then pay. The agent's page has this command with your recipient filled in:
+
+   ```bash
+   pnpm --filter @wally/example-agent check
+   pnpm --filter @wally/example-agent pay --to 0x… --amount 1 --key invoice-1042
+   ```
+
 | Command | Purpose |
 |---|---|
 | `pnpm dev` | Start the development server |
@@ -168,6 +190,7 @@ The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WA
 ```
 apps/web         Landing page and wallet dashboard (Next.js)
 apps/api         HTTP API and worker (Hono, PostgreSQL)
+examples         A small agent that pays through the API
 packages/shared  Contract addresses, transaction encoding and decoding, chain reads
 contracts        The expiry condition and the budget check, our only contracts (Foundry)
 docs             Product, architecture and security specification

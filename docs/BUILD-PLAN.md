@@ -1,6 +1,6 @@
 # Wally: Building Week Plan
 
-> **Progress:** wallet infrastructure (Phase 1) is built and verified on Base Sepolia: the expiry contract, encoders, sign-in, wallet creation, delegation without spending, revocation, API, worker and dashboard. Spending policies and agent payments (Phase 2) are built and verified there too, with real test payments. Human approvals (Phase 3) are built and verified there as well. **Next:** the SDK and webhooks. The day-by-day plan below is the original and has not been rescheduled.
+> **Progress:** wallet infrastructure (Phase 1) is built and verified on Base Sepolia: the expiry contract, encoders, sign-in, wallet creation, delegation without spending, revocation, API, worker and dashboard. Spending policies and agent payments (Phase 2) are built and verified there too, with real test payments. Human approvals (Phase 3) are built and verified there as well. The dashboard and developer experience (Phase 6) are built: agents and their API keys, a payment tester, a full payment history, and a guide with a runnable example agent. It was built before the SDK (Phase 4) and webhooks (Phase 5), which are postponed, so the example uses the API directly. **Next:** the SDK and webhooks. The day-by-day plan below is the original and has not been rescheduled.
 
 Five working days, three developers. Requirement and acceptance IDs refer to the [PRD](PRD.md).
 
