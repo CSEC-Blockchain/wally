@@ -26,6 +26,11 @@ const SELECT = `SELECT t.*, p.version, ap.id AS approval_id, ap.status AS approv
   ap.signed_until, ${APPROVAL_TX} AS approval_tx FROM transactions t LEFT JOIN policies p ON p.delegation_id = t.delegation_id LEFT JOIN approvals ap ON ap.transaction_id = t.id`;
 /** What an agent reads while the owner decides. */
 const PROGRESS: Record<string, string> = { PENDING: "awaiting_approval", APPROVED: "queued", EXECUTING: "submitted", EXECUTED: "confirmed", FAILED: "failed", REJECTED: "rejected", EXPIRED: "expired", CANCELLED: "cancelled" };
+/** The same status as `transactionView` gives, for the database to filter by. */
+const SHOWN_STATUS = `CASE WHEN ap.id IS NULL THEN CASE WHEN t.status = 'awaiting_signature' AND t.sign_by <= now() THEN 'expired' ELSE t.status END
+  WHEN ap.status = 'PENDING' AND ap.expires_at <= now() THEN 'expired'
+  ELSE CASE ap.status ${Object.entries(PROGRESS).map(([from, to]) => `WHEN '${from}' THEN '${to}'`).join(" ")} END END`;
+export const transactionStatuses = ["rejected", "awaiting_approval", "cancelled", "awaiting_signature", "queued", "submitted", "confirmed", "failed", "expired"] as const;
 const isExpired = (row: any) => row.status === "awaiting_signature" && row.sign_by <= new Date();
 
 const transactionView = (row: any) => {
@@ -156,14 +161,16 @@ async function findTransaction(q: Queryable, caller: Caller, id: string, lock = 
 }
 export const getTransaction = async (db: Db, caller: Caller, id: string) => transactionView(await findTransaction(db, caller, id));
 
-export async function listTransactions(db: Db, caller: Caller, walletId: string, limit: number, cursor?: string) {
+export async function listTransactions(db: Db, caller: Caller, walletId: string, by: { limit: number; cursor?: string; status?: string[]; search?: string[] }) {
   await findWallet(db, caller, walletId);
   const { rows } = await db.query(
     `${SELECT} WHERE t.wallet_id = $1 AND ($2::text IS NULL OR t.agent_id = $2)
      AND ($3::text IS NULL OR (t.created_at, t.id) < (SELECT c.created_at, c.id FROM transactions c WHERE c.id = $3 AND c.wallet_id = $1))
-     ORDER BY t.created_at DESC, t.id DESC LIMIT $4`, [walletId, caller.kind === "agent" ? caller.agentId : null, cursor ?? null, limit + 1]);
-  const page = rows.slice(0, limit);
-  return { data: page.map(transactionView), nextCursor: rows.length > limit ? page.at(-1)!.id as string : null };
+     AND ($5::text[] IS NULL OR ${SHOWN_STATUS} = ANY($5))
+     AND ($6::text[] IS NULL OR t.id = ANY($6) OR lower(t.request->>'to') = ANY($6) OR '0x' || encode(CASE WHEN ap.id IS NULL THEN t.tx_hash ELSE ${APPROVAL_TX} END, 'hex') = ANY($6))
+     ORDER BY t.created_at DESC, t.id DESC LIMIT $4`, [walletId, caller.kind === "agent" ? caller.agentId : null, by.cursor ?? null, by.limit + 1, by.status ?? null, by.search ?? null]);
+  const page = rows.slice(0, by.limit);
+  return { data: page.map(transactionView), nextCursor: rows.length > by.limit ? page.at(-1)!.id as string : null };
 }
 
 export async function signTransaction(db: Db, agent: Agent, id: string, signature: Hex) {

@@ -36,6 +36,11 @@ const idempotencyKey = (c: Context<Env>) => {
   return key;
 };
 const page = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(40).optional() });
+const listOf = <T extends z.ZodType<string, string>>(item: T, max: number) => z.string().transform((v) => v.split(",")).pipe(z.array(item).min(1).max(max));
+const paymentFilter = page.extend({
+  status: listOf(z.enum(transactions.transactionStatuses), 9).optional(),
+  search: listOf(z.string().toLowerCase().regex(/^(txn_[0-9a-f]{24}|0x[0-9a-f]{40}|0x[0-9a-f]{64})$/, "must be a payment ID, an address or a transaction hash"), 50).optional(),
+});
 const name = z.string().trim().min(1).max(60);
 
 async function body<T extends z.ZodType>(c: Context<Env>, schema: T): Promise<z.output<T>> {
@@ -112,6 +117,7 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
     const user = requireUser(c);
     return c.json(await agents.createAgentKey(db, user, id(c), (await body(c, z.strictObject({ name }))).name), 201);
   });
+  v1.get("/agents/:id/api-keys", async (c) => c.json(await agents.listAgentKeys(db, requireUser(c), id(c))));
   v1.delete("/api-keys/:id", async (c) => { await agents.revokeKey(db, requireUser(c), id(c)); return c.body(null, 204); });
 
   v1.post("/wallets", async (c) => {
@@ -128,7 +134,7 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
   v1.get("/wallets/:id", async (c) => c.json(wallets.walletView(await wallets.findWallet(db, c.var.caller, id(c)))));
   v1.post("/wallets/:id/deploy", async (c) => c.json(await wallets.requestDeployment(db, requireUser(c), id(c)), 202));
   v1.get("/wallets/:id/balance", async (c) => c.json(await wallets.getBalance(db, chain, c.var.caller, id(c))));
-  v1.get("/wallets/:id/events", async (c) => c.json(await wallets.listEvents(db, requireUser(c), id(c))));
+  v1.get("/wallets/:id/events", async (c) => { const q = parse(page, c.req.query()); return c.json(await wallets.listEvents(db, requireUser(c), id(c), q.limit, q.cursor)); });
 
   v1.post("/wallets/:id/delegation", async (c) => {
     const user = requireUser(c);
@@ -165,7 +171,7 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
     const { created, body: result } = await transactions.createTransaction(db, chain, agent, id(c), idempotencyKey(c), request, { reason, approvalExpiresAt });
     return c.json(result, created ? 201 : 200);
   });
-  v1.get("/wallets/:id/transactions", async (c) => { const q = parse(page, c.req.query()); return c.json(await transactions.listTransactions(db, c.var.caller, id(c), q.limit, q.cursor)); });
+  v1.get("/wallets/:id/transactions", async (c) => c.json(await transactions.listTransactions(db, c.var.caller, id(c), parse(paymentFilter, c.req.query()))));
   v1.get("/transactions/:id", async (c) => c.json(await transactions.getTransaction(db, c.var.caller, id(c))));
   v1.post("/transactions/:id/signature", async (c) => {
     const agent = requireAgent(c);

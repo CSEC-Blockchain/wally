@@ -53,7 +53,7 @@ describe("who may do what", () => {
   const routes: [string, string][] = [
     ["GET", "/me"], ["GET", "/wallets"], ["POST", "/wallets"], ["GET", "/wallets/ID"], ["POST", "/wallets/ID/deploy"], ["GET", "/wallets/ID/balance"], ["GET", "/wallets/ID/events"],
     ["GET", "/wallets/ID/delegation"], ["POST", "/wallets/ID/delegation"], ["POST", "/wallets/ID/delegation/revoke"], ["POST", "/wallets/ID/delegation/check"],
-    ["GET", "/agents"], ["POST", "/agents"], ["GET", "/agents/ID"], ["POST", "/agents/ID/disable"], ["POST", "/agents/ID/api-keys"], ["DELETE", "/api-keys/ID"],
+    ["GET", "/agents"], ["POST", "/agents"], ["GET", "/agents/ID"], ["POST", "/agents/ID/disable"], ["POST", "/agents/ID/api-keys"], ["GET", "/agents/ID/api-keys"], ["DELETE", "/api-keys/ID"],
     ["GET", "/owner-actions/ID"], ["POST", "/owner-actions/ID/prepare"], ["POST", "/owner-actions/ID/signature"], ["POST", "/owner-actions/ID/cancel"],
     ["GET", "/delegation-checks/ID"], ["POST", "/delegation-checks/ID/signature"],
     ["POST", "/wallets/ID/policies"], ["GET", "/wallets/ID/policies"], ["GET", "/wallets/ID/policies/1"], ["GET", "/wallets/ID/policy"], ["POST", "/wallets/ID/policy/disable"],

@@ -104,8 +104,13 @@ export async function getBalance(db: Db, chain: PublicClient, caller: Caller, id
   });
 }
 
-export async function listEvents(db: Db, user: User, walletId: string) {
+export async function listEvents(db: Db, user: User, walletId: string, limit: number, cursor?: string) {
   await findWallet(db, user, walletId);
-  const { rows } = await db.query("SELECT id, type, actor_type, data, created_at FROM audit_events WHERE wallet_id = $1 ORDER BY created_at DESC, id LIMIT 50", [walletId]);
-  return { data: rows.map((r) => ({ id: r.id, type: r.type, actor: r.actor_type, data: r.data, createdAt: r.created_at })) };
+  // Events of one change share a time, so the ID decides between them.
+  const { rows } = await db.query(
+    `SELECT e.id, e.type, e.actor_type, e.data, e.created_at FROM audit_events e LEFT JOIN audit_events c ON c.id = $2 AND c.wallet_id = $1
+     WHERE e.wallet_id = $1 AND ($2::text IS NULL OR e.created_at < c.created_at OR (e.created_at = c.created_at AND e.id > c.id))
+     ORDER BY e.created_at DESC, e.id LIMIT $3`, [walletId, cursor ?? null, limit + 1]);
+  const page = rows.slice(0, limit);
+  return { data: page.map((r) => ({ id: r.id as string, type: r.type, actor: r.actor_type, data: r.data, createdAt: r.created_at })), nextCursor: rows.length > limit ? page.at(-1)!.id as string : null };
 }
