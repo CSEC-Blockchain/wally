@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@wally/sdk": "workspace:*",
     "@wally/shared": "workspace:*",
     "tsx": "4.23.16",
     "viem": "2.58.15"
