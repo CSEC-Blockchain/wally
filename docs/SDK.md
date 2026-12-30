@@ -1,8 +1,22 @@
 # Wally: TypeScript SDK
 
-Illustrative design. The package does not exist yet.
+> **Status:** The agent-facing SDK is implemented in [`packages/sdk`](../packages/sdk/README.md) (`@wally/sdk`) against the live `/v1` agent endpoints in [API §5](API.md#5-implemented). Project keys (`wly_proj_…`), webhooks, and `?waitSeconds=` long-polling remain proposed designs until implemented in `apps/api`.
 
-Until it does, [`examples/agent-payment`](../examples/agent-payment/README.md) is a working agent that uses the API directly. `src/wally.ts` in it already follows sections 4 to 6 for payments: it rebuilds what it signs from the caller's own request, retries with the same key and returns refusals as results. It pins the wallet's address in its settings, and requires `@wally/shared` from this repository.
+[`examples/agent-payment`](../examples/agent-payment/README.md) now uses `@wally/sdk` directly via a thin CLI wrapper.
+
+## Implemented vs. proposed
+
+| Area | Implemented in `@wally/sdk` | Still proposed (blocked on `apps/api`) |
+|---|---|---|
+| Auth | Agent keys (`wly_agt_…`) + local `AgentSigner` | Project keys (`wly_proj_…`) |
+| Wallets & policies | `wallets.get`, `getBalance`, `getDelegation`; `policies.getActive` | `wallets.create/list`, `policies.create/list` |
+| Delegations | `get`, `requestCheck`, `getCheck`, `submitCheckSignature`, `verifyAccess` | — |
+| Transactions | `evaluate`, `request` (both `transfer` and `call`), `get`, `list`, `wait` (client polling) | `?waitSeconds=` long-polling |
+| Approvals | `list`, `get`, `cancel` (agent-safe subset) | — |
+| Webhooks / agents | — | `agents.*`, `webhooks.*` |
+| Tool helper | `createPayTool({ wally, walletId })` | Framework plugins, MCP server, Python SDK |
+
+The sections below retain the original illustrative design.
 
 ## 1. Responsibilities
 
