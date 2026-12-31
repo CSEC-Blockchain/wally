@@ -42,6 +42,21 @@ describe("sign-in", () => {
     expect((await human.as("POST", "/auth/logout")).status).toBe(204);
     expect(code(await human.as("GET", "/me"))).toEqual([401, "unauthenticated"]);
   });
+  test("with a list, only the people on it can use Wally, and leaving the list ends their access", async () => {
+    const [invited, stranger] = [await h.signIn(), account()];
+    const agent = await invited.agent();
+    try {
+      h.config.ALLOWED_ADDRESSES = [invited.owner.address];
+      expect(code((await attempt({}, stranger)).res)).toEqual([403, "not_invited"]);
+      expect((await h.db.query("SELECT FROM users WHERE address = $1", [Buffer.from(stranger.address.slice(2), "hex")])).rowCount).toBe(0);
+      expect((await attempt({}, invited.owner)).res.status).toBe(200);
+      expect((await invited.as("GET", "/me")).status).toBe(200);
+      expect(code(await agent.as("GET", "/wallets/wal_000000000000000000000000"))[0]).toBe(404);
+      h.config.ALLOWED_ADDRESSES = [stranger.address];
+      expect(code(await invited.as("GET", "/me"))).toEqual([401, "unauthenticated"]);
+      expect(code(await agent.as("GET", "/wallets/wal_000000000000000000000000"))).toEqual([401, "unauthenticated"]);
+    } finally { h.config.ALLOWED_ADDRESSES = undefined; }
+  });
   test("an expired session is refused", async () => {
     const human = await h.signIn();
     await h.db.query("UPDATE sessions SET expires_at = now() - interval '1 second'");
@@ -232,5 +247,10 @@ describe("safeguards", () => {
     try { workerConfig(env as never); } catch (e) { expect(String(e)).not.toMatch(/secretvalue|secret-token/); }
     expect(() => apiConfig({ ...env, CHAIN_ID: "1" } as never)).toThrow(/CHAIN_ID/);
     expect(() => apiConfig({ ...env, APP_ORIGIN: "https://x.example/path" } as never)).toThrow(/APP_ORIGIN/);
+    const hosted = { ...env, APP_ORIGIN: "https://x.example" };
+    for (const list of [undefined, "", "0x1234", "nobody"]) expect(() => apiConfig({ ...hosted, ALLOWED_ADDRESSES: list } as never), list).toThrow(/ALLOWED_ADDRESSES/);
+    expect(apiConfig({ ...hosted, ALLOWED_ADDRESSES: "*" } as never).ALLOWED_ADDRESSES).toBeUndefined();
+    const [a, b] = [account().address, account().address];
+    expect(apiConfig({ ...hosted, ALLOWED_ADDRESSES: `${a}, ${b.toLowerCase()}` } as never).ALLOWED_ADDRESSES).toEqual([a, b]);
   });
 });

@@ -211,7 +211,7 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 | A payment counts as paid only if its exact transfer is in the receipt | Off-chain, worker |
 | The browser compares the policy to sign with the one on screen, and checks remaining budgets against its own chain read | Off-chain, in the browser |
 | One API request cannot create two wallets or send two deployments | Off-chain, database constraints and stored transactions |
-| The API process never receives the relayer key; only the worker does | Operational: they are separate processes |
+| The API process never receives the relayer key; only the worker does | Operational: they are separate processes. The hosted preview runs both in one container, which weakens this ([D24](DECISIONS.md#d24-a-free-hosted-preview)) |
 | The dashboard rebuilds each transaction from its own bytes and refuses anything that is not an exact match. It also recomputes the wallet address and reads owner and balance through its own RPC | Off-chain, in the browser |
 | Session tokens and agent keys are stored as hashes; state changes by cookie need the dashboard's `Origin` | Off-chain |
 
@@ -231,7 +231,7 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 - **Circle can freeze** USDC and EURC, for any address.
 
 - **A replaced dashboard remains the most serious risk** (T9). Its checks are code we serve. `/app` cannot be framed, but there is no full Content Security Policy yet.
-- **Gas abuse.** Anyone can sign in with new accounts and ask the relayer to deploy wallets. Per-account and per-IP limits slow this; they do not stop it. Add a global budget before hosting this publicly.
+- **Gas abuse.** Anyone can sign in with new accounts and ask the relayer to deploy wallets. Per-account and per-IP limits slow this; they do not stop it. A hosted service must therefore list who may sign in (`ALLOWED_ADDRESSES`). Add a global budget before opening it to anyone.
 - **Stuck transactions.** There is no fee replacement. The relayer offers three times the current price instead, and later transactions wait behind a stuck one.
 - **A failed but signed owner action can still be executed** by anyone holding the signature, until the Safe uses that nonce. It can do only what the owner reviewed. The worker looks for such access every 5 minutes and shows it.
 - **Reorganisations.** Results are read at the latest block. A reorganisation is noticed at the next 5-minute check, not at once.

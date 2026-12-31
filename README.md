@@ -155,6 +155,16 @@ You also need PostgreSQL 16 and a **new** key holding a little Base Sepolia ETH,
 
 The dashboard is at [localhost:3000/app](http://localhost:3000/app). Without `WALLY_API_URL` that page does not exist.
 
+### Host a preview
+
+For testing on Base Sepolia only. The choices and their limits are in [D24](docs/DECISIONS.md#d24-a-free-hosted-preview).
+
+1. Create a PostgreSQL database, run `migrate` against it and create the `wally_api` login as above.
+2. Run the API and worker in one Node 22 service: build with `pnpm install --frozen-lockfile`, start with `pnpm --filter @wally/api start:all`, health check `/health`. Set the variables in `apps/api/.env.example`. `APP_ORIGIN` is the site's address, and `ALLOWED_ADDRESSES` lists the wallet addresses that may sign in.
+3. Set `WALLY_API_URL` to that service's address on the site, and deploy the site again. Remove it to take the dashboard offline.
+
+Run `migrate` yourself before deploying a version with a new migration.
+
 ### Connect an agent
 
 1. Make the agent's own key. This prints its address and keeps the private key on your computer:

@@ -48,7 +48,7 @@ Auth column: **S** session, **P** project key, **A** agent key.
 | Endpoint | Auth | Request | Response | Errors |
 |---|---|---|---|---|
 | `POST /auth/nonce` | none | `{}` | `{ nonce, expiresAt }` | |
-| `POST /auth/verify` | none | `{ message, signature }` | `{ user }` and session cookie | 401 `invalid_signature`, `nonce_expired` |
+| `POST /auth/verify` | none | `{ message, signature }` | `{ user }` and session cookie | 401 `invalid_signature`, `nonce_expired`, 403 `not_invited` |
 | `POST /auth/logout` | S | | 204 | |
 
 Validation: domain and chain ID must match; nonce is single-use for 5 minutes. A first sign-in creates a user and a default project.
