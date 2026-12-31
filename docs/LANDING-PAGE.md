@@ -97,6 +97,7 @@ The page must state near these that they are in development.
 | Status colours | Green approved, amber needs approval, red rejected, always with an icon and a word |
 | Type | Geist Sans; Geist Mono for addresses, times and code |
 | Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Product UI built in CSS. The official USDC and Base marks identify the token and network, unmodified. No generic crypto coins, chains, robots or rockets |
+| Link preview | `apps/web/app/opengraph-image.jpg`, 1200 × 630: the headline over the landscape, with "In development". Exported from `apps/web/art/og-image.html`; export it again when the headline or status changes |
 | Motion | Headline icons act out one payment in an eight-second loop: coin, agent task, limit passed, approved. It can be paused. Gentle settle on scroll. Respect reduced-motion settings |
 | Accessibility | WCAG AA contrast; never rely on colour alone for approved or rejected |
 

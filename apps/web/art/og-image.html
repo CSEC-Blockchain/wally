@@ -1,0 +1,32 @@
+<!doctype html>
+<!--
+  Source of the link preview image. It rests on the same frame as the headline animation: payment approved.
+  To re-export, run this from apps/web after pnpm install (needs playwright's Chromium):
+  pnpm exec playwright screenshot --viewport-size=1200,630 --wait-for-timeout=1000 "file://$PWD/art/og-image.html" app/opengraph-image.jpg
+  If the words change, update app/opengraph-image.alt.txt too.
+-->
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Geist; src: url(../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2); font-weight: 100 900; }
+* { box-sizing: border-box; margin: 0; }
+body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #fdfdfb; color: #131714; font-family: Geist; text-align: center; -webkit-font-smoothing: antialiased; }
+.land { position: absolute; left: -100px; bottom: -215px; width: 1400px; }
+.logo { position: relative; display: flex; justify-content: center; align-items: center; gap: 14px; padding-top: 44px; font-size: 38px; font-weight: 600; letter-spacing: -0.035em; }
+h1 { position: relative; margin-top: 24px; font-size: 108px; font-weight: 500; line-height: 1.06; letter-spacing: -0.055em; white-space: nowrap; }
+h1 div + div { color: #4a7d5f; }
+p { position: relative; margin-top: 20px; font-size: 29px; letter-spacing: -0.015em; color: #3f4741; }
+.icon { position: relative; display: inline-block; width: 0.8em; height: 0.8em; vertical-align: -0.09em; margin-inline: 0.075em -0.015em; }
+.icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.coin { filter: drop-shadow(0 0.05em 0.08em rgb(11 83 191 / 0.28)); }
+.agent { padding: 0.16em; border-radius: 0.23em; color: #fff; background: linear-gradient(#2a6a4e, #1d4d38); box-shadow: 0 0.07em 0.16em -0.04em rgb(19 40 29 / 0.45); }
+.limit { width: 1.56em; border: 0.09em solid #fff; border-radius: 1em; background: #4a7d5f; box-shadow: 0 0 0 1px rgb(19 40 29 / 0.07), 0 0.11em 0.22em -0.06em rgb(19 40 29 / 0.3); }
+.knob { position: absolute; top: 0.04em; right: 0.04em; width: 0.54em; height: 0.54em; padding: 0.11em; border-radius: 50%; background: linear-gradient(#fff, #f3f5f1); color: #1d4d38; box-shadow: 0 0.04em 0.1em rgb(19 40 29 / 0.28); }
+.knob svg { stroke-width: 3; }
+</style>
+<img class="land" src="../public/landscape-back.webp" alt="">
+<div class="logo"><img src="../app/icon.svg" width="52" height="52" alt="">Wally</div>
+<h1>
+  <div>Money <img class="icon coin" src="../public/usdc.svg" alt=""> for <span class="icon agent"><svg viewBox="0 0 24 24"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM20 20l-4.8-4.8"/></svg></span> agents.</div>
+  <div>Rules <span class="icon limit"><span class="knob"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span></span> for humans.</div>
+</h1>
+<p>The wallet layer for AI agents. In development.</p>
