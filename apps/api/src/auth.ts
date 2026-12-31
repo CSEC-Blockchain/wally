@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { type Hex, isAddressEqual, recoverMessageAddress } from "viem";
 import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import type { Env } from "./app";
+import type { Config } from "./config";
 import { address, audit, bytes, newId, transaction } from "./db";
 import type { Address } from "viem";
 import { ApiError } from "./errors";
@@ -19,6 +20,8 @@ export type User = { kind: "user"; userId: string; address: Address; projectId: 
 export type Agent = { kind: "agent"; agentId: string; projectId: string };
 
 const unauthenticated = () => new ApiError(401, "unauthenticated", "Sign in or send a valid key.");
+
+const mayUse = (config: Config, who: Address) => !config.ALLOWED_ADDRESSES || config.ALLOWED_ADDRESSES.some((a) => isAddressEqual(a, who));
 
 const secure = (origin: string) => origin.startsWith("https://");
 const cookieName = (origin: string) => (secure(origin) ? "__Host-wally_session" : "wally_session");
@@ -46,6 +49,7 @@ export async function signIn(c: Context<Env>, message: string, signature: Hex) {
   if (!used.rowCount) throw new ApiError(401, "nonce_expired", "That sign-in request expired. Try again.");
   const signer = await recoverMessageAddress({ message, signature }).catch(() => { throw invalid; });
   if (!fields.address || !isAddressEqual(signer, fields.address)) throw invalid;
+  if (!mayUse(config, signer)) throw new ApiError(403, "not_invited", "This wallet address is not on the list for this preview.");
 
   const token = newSecret("");
   const user = await transaction(db, async (tx) => {
@@ -96,8 +100,8 @@ export const authenticate: MiddlewareHandler<Env> = async (c, next) => {
     const { rows: [key] } = await db.query(
       `UPDATE api_keys k SET last_used_at = now() FROM agents a
        WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND a.id = k.agent_id AND a.status = 'active'
-       RETURNING k.agent_id, k.project_id`, [hashSecret(secret)]);
-    if (!key) throw unauthenticated();
+       RETURNING k.agent_id, k.project_id, ARRAY(SELECT '0x' || encode(u.address, 'hex') FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = k.project_id) AS people`, [hashSecret(secret)]);
+    if (!key || !key.people.some((p: Address) => mayUse(config, p))) throw unauthenticated();
     c.set("caller", { kind: "agent", agentId: key.agent_id, projectId: key.project_id });
   } else {
     const token = getCookie(c, cookieName(config.APP_ORIGIN));
@@ -105,7 +109,7 @@ export const authenticate: MiddlewareHandler<Env> = async (c, next) => {
     const { rows: [row] } = await db.query(
       `SELECT u.id, u.address, m.project_id FROM sessions s JOIN users u ON u.id = s.user_id JOIN project_members m ON m.user_id = u.id
        WHERE s.token_hash = $1 AND s.expires_at > now()`, [hashSecret(token)]);
-    if (!row) throw unauthenticated();
+    if (!row || !mayUse(config, address(row.address))) throw unauthenticated();
     c.set("caller", { kind: "user", userId: row.id, address: address(row.address), projectId: row.project_id });
   }
   await next();

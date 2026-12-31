@@ -179,6 +179,13 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21
 - **Reasoning:** A Safe signature has no end date, and nothing else we use can give it one. Without the contract, expiry of a signed approval would be a promise by Wally's server.
 - **Trade-offs:** One more contract to deploy and review. It has no owner, storage, token access or upgrade path, and can only cancel.
 
+## D24. A free hosted preview
+
+- **Decision:** For testing, the dashboard runs on the existing Vercel site, the API and worker together in one free Render service, and the database on free Neon. Only listed wallet addresses can sign in.
+- **Reasoning:** It costs nothing and is enough for a few testers on Base Sepolia.
+- **Options considered:** Railway at $5 a month, which never sleeps; paid Render services; Supabase, which pauses a free project after a week without use.
+- **Trade-offs:** The service sleeps after 15 minutes without a request. Queued payments then wait, history falls behind and an approval can expire. A payment is never sent twice, because each signed transaction is stored before it is sent. The relayer key is given only to the worker process, but both processes share a container, so someone who took over the API could reach it. The key must hold only a little test ETH. Do not use this setup for anything else.
+
 ## Open questions register
 
 | ID | Question | Why it matters | Decide by |

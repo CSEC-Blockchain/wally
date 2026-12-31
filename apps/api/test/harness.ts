@@ -8,6 +8,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
 import { createApp } from "../src/app";
 import { createChain } from "../src/chain";
+import type { Config } from "../src/config";
 import { createPool, migrate } from "../src/db";
 import { parseSafeTx } from "../src/delegations";
 import { createWorker } from "../src/worker";
@@ -66,7 +67,7 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
   if (madeFork.status === "rejected") { await madeDatabase.value.drop(); throw madeFork.reason; }
   const database = madeDatabase.value, fork = madeFork.value;
   const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[], before: null }, url: live.url, stop() {} } : await faultyRpc(fork.url);
-  const config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
+  const config: Config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
   const chain = createChain(config);
   const { db } = database;
   let ip = 0;

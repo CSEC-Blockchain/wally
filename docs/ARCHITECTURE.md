@@ -42,7 +42,7 @@ flowchart TB
 
 > **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is built, and one approved payment has run on the live network.
 
-The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services.
+The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services. The hosted preview starts both in one container with `start:all` ([D24](DECISIONS.md#d24-a-free-hosted-preview)).
 
 ## 2. Component responsibilities
 
