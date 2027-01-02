@@ -91,13 +91,13 @@ The page must state near these that they are in development.
 | Element | Direction |
 |---|---|
 | Mood | Calm, spacious, premium; fintech meets developer infrastructure. Light theme |
-| Background | Hero: deep blue sky `#1249A3` to `#2868C5` behind the copy, paling to the horizon, with white text. Elsewhere: warm off-white `#FDFDFB`; tinted surfaces `#F4F5F0`; one deep green section `#10241B` |
+| Background | Hero and closing section: deep blue sky `#1249A3` to `#2868C5` behind the copy, paling to the horizon, with white text. Elsewhere: warm off-white `#FDFDFB`; tinted surfaces `#F4F5F0`; one deep green section `#10241B` |
 | Text | Near-black `#131714`; secondary `#545C56` |
 | Accent | Muted green `#1D4D38` and `#4A7D5F`; blue `#3D6493` used sparingly |
 | Status colours | Green approved, amber needs approval, red rejected, always with an icon and a word |
 | Type | Geist Sans; Geist Mono for addresses, times and code |
-| Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Hero clouds are computer-rendered images in `apps/web/public/clouds`, mirrored so their light matches the landscape; they never pass behind the copy. Product UI built in CSS. The official USDC and Base marks identify the token and network, unmodified. No generic crypto coins, chains, robots or rockets |
-| Link preview | `apps/web/app/opengraph-image.jpg`, 1200 × 630: the headline over the landscape, with "In development". Exported from `apps/web/art/og-image.html`; export it again when the headline or status changes |
+| Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Clouds are computer-rendered images in `apps/web/public/clouds`, mirrored so their light matches the landscape; they never pass behind the copy. Product UI built in CSS. The official USDC and Base marks identify the token and network, unmodified. No generic crypto coins, chains, robots or rockets |
+| Link preview | `apps/web/app/opengraph-image.jpg`, 1200 × 630: the headline over the sky and landscape, with "In development". Exported from `apps/web/art/og-image.html`; export it again when the headline or status changes |
 | Motion | Headline icons act out one payment in an eight-second loop: coin, agent task, limit passed, approved. Clouds drift slowly. One button pauses both. Gentle settle on scroll. Respect reduced-motion settings |
 | Accessibility | WCAG AA contrast; never rely on colour alone for approved or rejected |
 

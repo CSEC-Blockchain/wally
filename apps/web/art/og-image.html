@@ -9,20 +9,26 @@
 <style>
 @font-face { font-family: Geist; src: url(../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2); font-weight: 100 900; }
 * { box-sizing: border-box; margin: 0; }
-body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #fdfdfb; color: #131714; font-family: Geist; text-align: center; -webkit-font-smoothing: antialiased; }
-.land { position: absolute; left: -100px; bottom: -215px; width: 1400px; }
+body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: linear-gradient(#1249a3, #1c5dbd 200px, #2868c5 400px, #8fbff0 520px, #dcecf9 620px); color: #fff; font-family: Geist; text-align: center; -webkit-font-smoothing: antialiased; }
+.land { position: absolute; left: -100px; bottom: -235px; width: 1400px; mask: linear-gradient(transparent 24%, #000 33%); }
+/* Mirrored, as on the page, so the light comes from the right */
+.cloud { position: absolute; scale: -1 1; }
 .logo { position: relative; display: flex; justify-content: center; align-items: center; gap: 14px; padding-top: 44px; font-size: 38px; font-weight: 600; letter-spacing: -0.035em; }
 h1 { position: relative; margin-top: 24px; font-size: 108px; font-weight: 500; line-height: 1.06; letter-spacing: -0.055em; white-space: nowrap; }
-h1 div + div { color: #4a7d5f; }
-p { position: relative; margin-top: 20px; font-size: 29px; letter-spacing: -0.015em; color: #3f4741; }
+h1 div + div { color: #d5e8fc; }
+p { position: relative; margin-top: 20px; font-size: 29px; letter-spacing: -0.015em; color: #f0f6fd; }
 .icon { position: relative; display: inline-block; width: 0.8em; height: 0.8em; vertical-align: -0.09em; margin-inline: 0.075em -0.015em; }
 .icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
-.coin { filter: drop-shadow(0 0.05em 0.08em rgb(11 83 191 / 0.28)); }
+.coin { border-radius: 50%; box-shadow: 0 0 0 0.04em #eef5fd, 0 0.07em 0.12em 0.02em rgb(6 34 84 / 0.35); }
 .agent { padding: 0.16em; border-radius: 0.23em; color: #fff; background: linear-gradient(#2a6a4e, #1d4d38); box-shadow: 0 0.07em 0.16em -0.04em rgb(19 40 29 / 0.45); }
 .limit { width: 1.56em; border: 0.09em solid #fff; border-radius: 1em; background: #4a7d5f; box-shadow: 0 0 0 1px rgb(19 40 29 / 0.07), 0 0.11em 0.22em -0.06em rgb(19 40 29 / 0.3); }
 .knob { position: absolute; top: 0.04em; right: 0.04em; width: 0.54em; height: 0.54em; padding: 0.11em; border-radius: 50%; background: linear-gradient(#fff, #f3f5f1); color: #1d4d38; box-shadow: 0 0.04em 0.1em rgb(19 40 29 / 0.28); }
 .knob svg { stroke-width: 3; }
 </style>
+<img class="cloud" src="../public/clouds/puff-a.webp" alt="" style="left: -190px; top: 318px; width: 560px">
+<img class="cloud" src="../public/clouds/puff-b.webp" alt="" style="right: -200px; top: 330px; width: 560px">
+<img class="cloud" src="../public/clouds/bank.webp" alt="" style="left: 0; top: 375px; width: 900px">
+<img class="cloud" src="../public/clouds/puff-c.webp" alt="" style="right: 180px; top: 395px; width: 380px">
 <img class="land" src="../public/landscape-back.webp" alt="">
 <div class="logo"><img src="../app/icon.svg" width="52" height="52" alt="">Wally</div>
 <h1>

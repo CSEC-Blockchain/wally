@@ -24,8 +24,8 @@ export function Hero() {
         </small>
       </div>
       <div className={styles.scene}>
-        <CloudBank />
-        <LandscapeBack underSky />
+        <CloudBank tall />
+        <LandscapeBack priority />
         <ProductPreview />
         <LandscapeFront />
       </div>
