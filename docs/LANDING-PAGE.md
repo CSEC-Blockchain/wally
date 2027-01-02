@@ -29,7 +29,7 @@ Tone: plain, precise, calm. No "revolutionary", "bank-grade", "unhackable" or "t
 
 | # | Section | Content |
 |---|---|---|
-| 1 | Hero | Headline, subhead, CTAs, status line, interactive concept preview standing in a landscape |
+| 1 | Hero | Headline, subhead, CTAs, status line, interactive concept preview standing in a landscape under a blue sky with drifting clouds |
 | 2 | The problem | A private key, rules in the prompt, rules in the wallet |
 | 3 | Product | Wallets, policies, approvals, monitoring; link to [POLICY-ENGINE §2](POLICY-ENGINE.md#2-what-enforces-each-policy) |
 | 4 | How it works | Create, fund, define permissions, transact |
@@ -91,14 +91,14 @@ The page must state near these that they are in development.
 | Element | Direction |
 |---|---|
 | Mood | Calm, spacious, premium; fintech meets developer infrastructure. Light theme |
-| Background | Warm off-white `#FDFDFB`; tinted surfaces `#F4F5F0`; one deep green section `#10241B` |
+| Background | Hero: deep blue sky `#1249A3` to `#2868C5` behind the copy, paling to the horizon, with white text. Elsewhere: warm off-white `#FDFDFB`; tinted surfaces `#F4F5F0`; one deep green section `#10241B` |
 | Text | Near-black `#131714`; secondary `#545C56` |
 | Accent | Muted green `#1D4D38` and `#4A7D5F`; blue `#3D6493` used sparingly |
 | Status colours | Green approved, amber needs approval, red rejected, always with an icon and a word |
 | Type | Geist Sans; Geist Mono for addresses, times and code |
-| Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Product UI built in CSS. The official USDC and Base marks identify the token and network, unmodified. No generic crypto coins, chains, robots or rockets |
+| Imagery | Original painted landscape, drawn in code (`apps/web/art/landscape.html`). Hero clouds are computer-rendered images in `apps/web/public/clouds`, mirrored so their light matches the landscape; they never pass behind the copy. Product UI built in CSS. The official USDC and Base marks identify the token and network, unmodified. No generic crypto coins, chains, robots or rockets |
 | Link preview | `apps/web/app/opengraph-image.jpg`, 1200 × 630: the headline over the landscape, with "In development". Exported from `apps/web/art/og-image.html`; export it again when the headline or status changes |
-| Motion | Headline icons act out one payment in an eight-second loop: coin, agent task, limit passed, approved. It can be paused. Gentle settle on scroll. Respect reduced-motion settings |
+| Motion | Headline icons act out one payment in an eight-second loop: coin, agent task, limit passed, approved. Clouds drift slowly. One button pauses both. Gentle settle on scroll. Respect reduced-motion settings |
 | Accessibility | WCAG AA contrast; never rely on colour alone for approved or rejected |
 
 Product UI shown before launch must be labelled **"Concept preview"**. Its sample data must follow the rules in [POLICY-ENGINE](POLICY-ENGINE.md).

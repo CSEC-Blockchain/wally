@@ -1,11 +1,13 @@
-.hero { position: relative; overflow: clip; }
-.copy { position: relative; z-index: 2; padding-top: clamp(36px, 3.6vw, 60px); text-align: center; }
-.copy p { max-width: 35em; margin: 26px auto 0; font-size: clamp(17px, 1.4vw, 19px); color: var(--ink-2); text-wrap: balance; }
+/* Runs up behind the nav, whose height and top margin are 64px + 14px. */
+.hero { position: relative; isolation: isolate; margin-top: -78px; padding-top: 78px; overflow: clip; }
+.copy { position: relative; z-index: 2; padding-top: clamp(36px, 3.6vw, 60px); text-align: center; color: #fff; }
+.copy :focus-visible { outline-color: #fff; }
+.copy p { max-width: 35em; margin: 26px auto 0; font-size: clamp(17px, 1.4vw, 19px); color: #f0f6fd; text-wrap: balance; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
-.copy small { display: block; margin-top: 14px; font-size: 14px; color: var(--ink-2); text-wrap: balance; }
+.copy small { display: block; margin-top: 14px; font-size: 14px; color: #f0f6fd; text-wrap: balance; }
 .network { white-space: nowrap; }
-.network img { display: inline-block; margin-right: 5px; vertical-align: -0.5px; }
-.hero:has([data-pause-motion]:checked) h1 * { animation-play-state: paused; }
+.network img { display: inline-block; margin: 0 6px 0 3px; vertical-align: -0.5px; box-shadow: 0 0 0 1.5px #fff; }
+.hero:has([data-pause-motion]:checked) :is(h1, [aria-hidden]) * { animation-play-state: paused; }
 .scene { position: relative; padding-top: 40px; }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -14,4 +16,5 @@
   .copy > :nth-child(3) { animation-delay: 0.12s; }
   .copy > :nth-child(4) { animation-delay: 0.18s; }
 }
+@media (max-width: 860px) { .hero { margin-top: -74px; padding-top: 74px; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } }

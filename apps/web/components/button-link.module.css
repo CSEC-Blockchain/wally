@@ -12,3 +12,5 @@
 .quiet:hover { background: rgb(19 40 29 / 0.06); }
 .light { background: #fff; color: var(--green-deep); }
 .light:hover { background: var(--green-soft); }
+.clear { color: #fff; }
+.clear:hover { background: rgb(255 255 255 / 0.14); }

@@ -1,2 +1,4 @@
 .layer { position: absolute; bottom: 0; left: 50%; width: max(100%, 1100px); max-width: none; height: auto; transform: translateX(-50%); pointer-events: none; user-select: none; }
 .front { z-index: 3; }
+/* In the hero, the real sky replaces the painted one, and on very wide screens the hills sink to stay below the copy. */
+.underSky { bottom: min(0px, (1800px - 100vw) * 0.25); mask: linear-gradient(transparent 24%, #000 33%); }
