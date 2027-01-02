@@ -1,19 +1,19 @@
 .headline { --loop: 8s; --ease: cubic-bezier(0.65, 0, 0.2, 1); font-size: min(9vw, 96px); line-height: 1.04; letter-spacing: -0.055em; }
 .line { display: block; white-space: nowrap; }
-.second { color: var(--green-mid); }
+.second { color: #d5e8fc; }
 
 .icon { position: relative; display: inline-block; height: 0.8em; vertical-align: -0.09em; margin-inline: 0.075em -0.015em; letter-spacing: 0; }
 .icon svg { width: 100%; height: 100%; }
 
 /* USDC */
-.coin { width: 0.8em; perspective: 5em; filter: drop-shadow(0 0.05em 0.08em rgb(11 83 191 / 0.28)); }
+.coin { width: 0.8em; perspective: 5em; filter: drop-shadow(0 0.05em 0.08em rgb(6 34 84 / 0.35)); }
 .coin > span { position: absolute; inset: 0; transform-style: preserve-3d; }
 .coin span > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; }
 .coin img { transform: translateZ(0.032em); backface-visibility: hidden; }
 .coin img:last-child { transform: rotateY(180deg) translateZ(0.032em); }
-/* The rim: stacked discs, plus a bar for the moment the coin is edge-on */
-.coin i { inset: 1%; width: 98%; height: 98%; background: #083f92; transform: translateZ(calc(var(--z) * 0.014em)); }
-.coin b { inset: 1% auto 1% 50%; width: 0.064em; height: 98%; margin-left: -0.032em; border-radius: 0.03em; background: linear-gradient(#0b53bf, #083f92); transform: rotateY(90deg); }
+/* The rim: stacked discs, plus a bar for the moment the coin is edge-on. White, so the blue coin stands out from the sky. */
+.coin i { inset: -5%; width: 110%; height: 110%; background: #eef5fd; transform: translateZ(calc(var(--z) * 0.014em)); }
+.coin b { inset: -5% auto -5% 50%; width: 0.064em; height: 110%; margin-left: -0.032em; border-radius: 0.03em; background: linear-gradient(#fff, #cfe0f3); transform: rotateY(90deg); }
 
 /* Agent: one tile, a reel of tasks */
 .agent { width: 0.8em; overflow: hidden; border-radius: 0.23em; box-shadow: 0 0.07em 0.16em -0.04em rgb(19 40 29 / 0.45); }
@@ -36,9 +36,9 @@
 .knob { position: absolute; top: 0.13em; left: 0.13em; display: block; width: 0.54em; height: 0.54em; padding: 0.11em; border-radius: 50%; background: linear-gradient(#fff, #f3f5f1); color: var(--green); box-shadow: 0 0 0 1px rgb(19 40 29 / 0.06), 0 0.04em 0.1em rgb(19 40 29 / 0.28); }
 .knob path { stroke-width: 3; stroke-dasharray: 20; stroke-dashoffset: 20; }
 
-.toggle { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: 2px; border-radius: 50%; vertical-align: middle; color: var(--ink-2); cursor: pointer; }
-.toggle:hover { background: rgb(19 40 29 / 0.08); }
-.toggle:has(:focus-visible) { outline: 2px solid var(--green-mid); outline-offset: 1px; }
+.toggle { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: 2px; border-radius: 50%; vertical-align: middle; color: #fff; cursor: pointer; }
+.toggle:hover { background: rgb(255 255 255 / 0.18); }
+.toggle:has(:focus-visible) { outline: 2px solid #fff; outline-offset: 1px; }
 .toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .toggle svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .play, .toggle :checked ~ svg .pause { display: none; }

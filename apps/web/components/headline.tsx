@@ -69,7 +69,7 @@ export function MotionToggle() {
   return (
     <label className={styles.toggle}>
       <input type="checkbox" data-pause-motion />
-      <span className="sr-only">Pause headline animation</span>
+      <span className="sr-only">Pause animation</span>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path className={styles.pause} d="M5.500 4v8M10.500 4v8" /><path className={styles.play} d="M5.500 3.800v8.400L12 8z" /></svg>
     </label>
   );

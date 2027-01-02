@@ -1,0 +1,42 @@
+/* The sky stays deep behind the copy, where white text needs it, then pales toward the horizon. */
+.sky {
+  position: absolute; inset: 0; pointer-events: none; user-select: none;
+  background:
+    radial-gradient(70% 620px at 88% -60px, rgb(122 190 255 / 0.34), transparent 72%),
+    linear-gradient(180deg, #1249a3 0, #1c5dbd 300px, #2868c5 540px, #6ba7e8 760px, #b5d6f5 980px, #dcecf9 1200px);
+}
+.clouds { position: absolute; inset: 0; pointer-events: none; user-select: none; }
+
+/* The cloud artwork is lit from the left and the landscape from the right, so every cloud is mirrored. */
+.cloud { position: absolute; max-width: none; height: auto; scale: -1 1; }
+.highLeft { top: 120px; left: -11%; width: 27%; }
+.highRight { top: 236px; right: -9%; width: 23%; }
+
+/* Taller clouds either side of the copy, which is at most 680px wide here. */
+.towerLeft, .towerRight { width: clamp(420px, 44vw, 860px); }
+.towerLeft { top: -110px; right: calc(50% + 300px); }
+.towerRight { top: -70px; left: calc(50% + 320px); }
+
+/*
+ * One image, repeated. It drifts by exactly one tile, so the loop never jumps.
+ * The top 16% of the image is empty; the offset lines its highest cloud up with the top of the scene.
+ */
+.bank { --tile: max(75vw, 1000px); --t: 220s; position: absolute; top: calc(var(--tile) * -0.06 + 10px); left: 0; right: 0; height: calc(var(--tile) * 0.375); scale: -1 1; mask: linear-gradient(#000 62%, transparent 98%); }
+.bank i { position: absolute; inset: 0 auto 0 0; width: calc(100% + var(--tile)); background: url("../public/clouds/bank.webp") 0 100% / var(--tile) auto repeat-x; }
+/* When the preview stacks, the hills end up far below the first bank, so a second one sits on them. */
+.horizon { display: none; --tile: 900px; top: auto; bottom: 200px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bank i { animation: drift var(--t) linear -60s infinite; }
+  .cloud { animation: float 80s ease-in-out infinite alternate; }
+  .towerRight, .highLeft { animation-duration: 110s; }
+}
+@keyframes drift { to { transform: translate3d(calc(var(--tile) * -1), 0, 0); } }
+@keyframes float { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-6%, -1.5%, 0); } }
+
+@media (max-width: 1360px) { .highLeft, .highRight { display: none; } }
+@media (max-width: 1100px) { .horizon { display: block; } }
+@media (max-width: 900px) {
+  .towerLeft, .towerRight { display: none; }
+  .bank { --tile: 820px; }
+}

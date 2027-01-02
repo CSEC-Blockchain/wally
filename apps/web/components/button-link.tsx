@@ -1,6 +1,6 @@
 import styles from "./button-link.module.css";
 
-type Props = React.ComponentProps<"a"> & { variant?: "primary" | "quiet" | "light"; size?: "md" | "sm" };
+type Props = React.ComponentProps<"a"> & { variant?: "primary" | "quiet" | "light" | "clear"; size?: "md" | "sm" };
 
 export function ButtonLink({ variant = "primary", size = "md", className = "", ...props }: Props) {
   const external = props.href?.startsWith("http");
