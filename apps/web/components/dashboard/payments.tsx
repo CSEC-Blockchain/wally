@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 import type { Transaction } from "@/lib/api";
-import { Button, CopyButton, ExplorerLink, Field, Pill, SelectField, short, when } from "./parts";
+import { Button, CopyButton, ExplorerLink, Field, Pill, SelectField, Sign, short, when } from "./parts";
 import { whyFailed } from "./policy-view";
 import styles from "./dashboard.module.css";
 
@@ -61,31 +61,57 @@ export function Payments({ list, query, onQuery, names }: { list: PaymentList | 
   );
 }
 
+/** How a payment is called and coloured, and whom it went to. */
+function describe(t: Transaction, names: Names) {
+  const [state, tone] = t.approvalId && t.status === "expired" ? ["Not approved in time", "plain"] : t.approvalId && t.status === "rejected" ? ["Rejected by you", "plain"] : paymentStatus[t.status];
+  return {
+    tone, state: t.type === "call" && t.status === "confirmed" ? "Done" : state,
+    name: names.find((n) => n.address.toLowerCase() === t.to?.toLowerCase())?.label,
+    what: t.type === "transfer" ? `${t.amount ?? "?"} ${t.token ?? "?"}` : t.type === "call" ? "Contract call" : t.type,
+  };
+}
+const Payee = ({ to, name }: { to: string | null; name?: string }) => (to ? <strong title={to}>{name || <code>{to.length === 42 ? short(to) : to}</code>}</strong> : <strong>No recipient</strong>);
+
+/** The newest payments in short. The full history says why one was refused and has its details. */
+export const LatestPayments = ({ payments, names }: { payments: Transaction[]; names: Names }) => (
+  <ol className={styles.payments}>
+    {payments.map((t) => {
+      const { tone, state, name, what } = describe(t, names);
+      return (
+        <li key={t.id}>
+          <Sign tone={tone} />
+          <div><Payee to={t.to} name={name} /><p className={styles.muted}><time dateTime={t.createdAt}>{when(t.createdAt)}</time></p></div>
+          <div className={styles.amount}><strong className="num">{what}</strong><p className={styles[`${tone}Text`]}>{state}</p></div>
+        </li>
+      );
+    })}
+  </ol>
+);
+
 function Payment({ payment: t, names }: { payment: Transaction; names: Names }) {
-  const [text, tone] = t.approvalId && t.status === "expired" ? ["Not approved in time", "plain"] : t.approvalId && t.status === "rejected" ? ["Rejected by you", "plain"] : paymentStatus[t.status];
-  const name = names.find((n) => n.address.toLowerCase() === t.to?.toLowerCase())?.label;
-  const what = t.type === "transfer" ? `${t.amount ?? "?"} ${t.token ?? "?"}` : t.type === "call" ? "Contract call" : t.type;
+  const { tone, state, name, what } = describe(t, names);
   return (
     <li>
-      <div className={styles.head}>
-        <p><strong className="num">{what}</strong>{t.to && <> to {name || <code title={t.to}>{t.to.length === 42 ? short(t.to) : t.to}</code>}</>}</p>
-        <Pill tone={tone}>{t.type === "call" && t.status === "confirmed" ? "Done" : text}</Pill>
+      <Sign tone={tone} />
+      <div>
+        <Payee to={t.to} name={name} />
+        {t.decision?.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
+        {t.status === "failed" && <p>{whyFailed[t.failureCode ?? ""] ?? "The network rejected it."} No money moved.{t.signatureLive && !t.approvalId && " It was already signed, so it could still go through while these rules are in force, within their limits."}</p>}
+        {t.source === "direct" && <p>{t.agentId ? "The agent did this without asking Wally first. The same limits applied." : "This was signed with your own key, outside Wally."}</p>}
+        <p className={styles.muted}><time dateTime={t.createdAt}>{when(t.createdAt)}</time>{t.txHash && <ExplorerLink path={`tx/${t.txHash}`}>View transaction</ExplorerLink>}</p>
+        <details className={styles.more}>
+          <summary>Details<span className="sr-only"> of payment {t.id}</span></summary>
+          <dl className={styles.facts}>
+            <div><dt>Payment ID</dt><dd><code className={styles.wrapCode}>{t.id}</code><CopyButton text={t.id} label="payment ID" /></dd></div>
+            {t.to && <div><dt>{t.type === "call" ? "Contract" : "Recipient"}</dt><dd><code className={styles.wrapCode}>{t.to}</code></dd></div>}
+            {t.data && <div><dt>Call data</dt><dd><code className={styles.wrapCode}>{t.data}</code></dd></div>}
+            {t.txHash && <div><dt>Transaction</dt><dd><code className={styles.wrapCode}>{t.txHash}</code></dd></div>}
+            {t.policyVersion && <div><dt>Policy</dt><dd>Version {t.policyVersion}</dd></div>}
+            {(t.failureCode || t.decision?.reasons.length) ? <div><dt>Codes for the agent</dt><dd><code className={styles.wrapCode}>{[...(t.decision?.reasons.map((r) => r.code) ?? []), ...(t.failureCode ? [t.failureCode] : [])].join(", ")}</code></dd></div> : null}
+          </dl>
+        </details>
       </div>
-      {t.decision?.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
-      {t.status === "failed" && <p>{whyFailed[t.failureCode ?? ""] ?? "The network rejected it."} No money moved.{t.signatureLive && !t.approvalId && " It was already signed, so it could still go through while these rules are in force, within their limits."}</p>}
-      {t.source === "direct" && <p>{t.agentId ? "The agent did this without asking Wally first. The same limits applied." : "This was signed with your own key, outside Wally."}</p>}
-      <p className={styles.muted}><time dateTime={t.createdAt}>{when(t.createdAt)}</time>{t.txHash && <ExplorerLink path={`tx/${t.txHash}`}>View transaction</ExplorerLink>}</p>
-      <details className={styles.more}>
-        <summary>Details<span className="sr-only"> of payment {t.id}</span></summary>
-        <dl className={styles.facts}>
-          <div><dt>Payment ID</dt><dd><code className={styles.wrapCode}>{t.id}</code><CopyButton text={t.id} label="payment ID" /></dd></div>
-          {t.to && <div><dt>{t.type === "call" ? "Contract" : "Recipient"}</dt><dd><code className={styles.wrapCode}>{t.to}</code></dd></div>}
-          {t.data && <div><dt>Call data</dt><dd><code className={styles.wrapCode}>{t.data}</code></dd></div>}
-          {t.txHash && <div><dt>Transaction</dt><dd><code className={styles.wrapCode}>{t.txHash}</code></dd></div>}
-          {t.policyVersion && <div><dt>Policy</dt><dd>Version {t.policyVersion}</dd></div>}
-          {(t.failureCode || t.decision?.reasons.length) ? <div><dt>Codes for the agent</dt><dd><code className={styles.wrapCode}>{[...(t.decision?.reasons.map((r) => r.code) ?? []), ...(t.failureCode ? [t.failureCode] : [])].join(", ")}</code></dd></div> : null}
-        </dl>
-      </details>
+      <div className={styles.amount}><strong className="num">{what}</strong><Pill tone={tone}>{state}</Pill></div>
     </li>
   );
 }

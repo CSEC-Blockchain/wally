@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { type Alert, type ServiceStatus, api } from "@/lib/api";
 import { explain } from "@/lib/browser-wallet";
 import type { Place } from "./dashboard";
-import { Button, ExplorerLink, Message, Pill, useAction, when } from "./parts";
+import { Button, ExplorerLink, Message, Pill, Sign, useAction, when } from "./parts";
 import { isMissing } from "./webhooks";
 import styles from "./dashboard.module.css";
 
@@ -28,9 +28,10 @@ export function Monitoring({ open, onGo, onChanged }: { open: Alert[]; onGo: (pl
 
   return (
     <div className={styles.detail}>
+      <header className={styles.title}><h1>Monitoring</h1></header>
       <section className={styles.card} aria-labelledby="alerts-heading">
-        <div className={styles.head}><h1 id="alerts-heading">Alerts</h1>{open.length > 0 && <Pill tone="red">{open.length} to look at</Pill>}</div>
-        {!open.length ? <p className={styles.muted}>Nothing needs your attention.</p> : (
+        <div className={styles.head}><h2 id="alerts-heading">Alerts</h2>{open.length > 0 && <Pill tone="red">{open.length} to look at</Pill>}</div>
+        {!open.length ? <p className={styles.calm}><Sign tone="green" />Nothing needs your attention.</p> : (
           <ul className={styles.keys}>
             {open.map((a) => (
               <li key={a.id}>
@@ -70,5 +71,5 @@ function Facts({ s }: { s: ServiceStatus }) {
     ["Stuck payments", s.stuckPayments ? String(s.stuckPayments) : "None", s.stuckPayments ? "red" : "green", s.stuckPayments ? "Sent more than two minutes ago and not finished." : ""],
     ["Webhook messages", !s.webhooks.on ? "Off" : s.webhooks.failed ? `${s.webhooks.failed} failed` : "No failures", !s.webhooks.on ? "plain" : s.webhooks.failed ? "red" : "green", !s.webhooks.on ? "Not set up on this server." : s.webhooks.waiting ? `${s.webhooks.waiting} waiting to be sent.` : ""],
   ];
-  return <dl className={styles.facts}>{rows.map(([what, state, tone, more]) => <div key={what}><dt>{what}</dt><dd><Pill tone={tone}>{state}</Pill>{more && <span className={styles.muted}>{more}</span>}</dd></div>)}</dl>;
+  return <dl className={styles.tiles}>{rows.map(([what, state, tone, more]) => <div key={what}><dt>{what}</dt><dd><span className={`${styles.state} ${styles[`${tone}Text`]}`}>{state}</span>{more && <span className={styles.muted}>{more}</span>}</dd></div>)}</dl>;
 }

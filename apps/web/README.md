@@ -29,3 +29,9 @@ DELETE FROM signups WHERE email IN (SELECT email FROM removal_requests);
 DELETE FROM removal_requests;
 COMMIT;
 ```
+
+## How the dashboard looks
+
+- Every colour is a token at the top of `components/dashboard/dashboard.module.css`, with a day and a night value in one `light-dark()`. Blue is for moving around and for figures. Green is for the decisive action and for what went well.
+- The address keeps what is on screen: `view` for a section, `wallet` or `agent` for an item, `tab` for a tab of a wallet.
+- Any request that waits for the owner shows at the top of every tab until it is decided.
