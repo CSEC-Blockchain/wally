@@ -1,9 +1,9 @@
-/* The sky stays deep behind the copy, where white text needs it, then pales toward the horizon. */
+/* The sky stays deep behind the copy, where white text needs it, then pales toward the horizon. --deep is where that starts. */
 .sky {
   position: absolute; inset: 0; pointer-events: none; user-select: none;
   background:
     radial-gradient(70% 620px at 88% -60px, rgb(122 190 255 / 0.34), transparent 72%),
-    linear-gradient(180deg, #1249a3 0, #1c5dbd 300px, #2868c5 540px, #6ba7e8 760px, #b5d6f5 980px, #dcecf9 1200px);
+    linear-gradient(180deg, #1249a3 0, #1c5dbd 300px, #2868c5 var(--deep, 540px), #6ba7e8 calc(var(--deep, 540px) + 220px), #b5d6f5 calc(var(--deep, 540px) + 440px), #dcecf9 calc(var(--deep, 540px) + 660px));
 }
 .clouds { position: absolute; inset: 0; pointer-events: none; user-select: none; }
 
@@ -31,6 +31,8 @@
   .cloud { animation: float 80s ease-in-out infinite alternate; }
   .towerRight, .highLeft { animation-duration: 110s; }
 }
+/* The pause button sits in the hero and stops every cloud on the page. */
+:global(body):has([data-pause-motion]:checked) :is(.sky, .clouds) * { animation-play-state: paused; }
 @keyframes drift { to { transform: translate3d(calc(var(--tile) * -1), 0, 0); } }
 @keyframes float { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-6%, -1.5%, 0); } }
 

@@ -7,7 +7,7 @@
 .copy small { display: block; margin-top: 14px; font-size: 14px; color: #f0f6fd; text-wrap: balance; }
 .network { white-space: nowrap; }
 .network img { display: inline-block; margin: 0 6px 0 3px; vertical-align: -0.5px; box-shadow: 0 0 0 1.5px #fff; }
-.hero:has([data-pause-motion]:checked) :is(h1, [aria-hidden]) * { animation-play-state: paused; }
+.hero:has([data-pause-motion]:checked) h1 * { animation-play-state: paused; }
 .scene { position: relative; padding-top: 40px; }
 
 @media (prefers-reduced-motion: no-preference) {
