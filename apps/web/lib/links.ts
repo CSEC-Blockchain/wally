@@ -8,6 +8,7 @@ export const links = {
   architecture: doc("ARCHITECTURE"),
   security: doc("SECURITY"),
   example: `${repo}/tree/main/examples/agent-payment`,
+  receiver: `${repo}/tree/main/examples/webhook-receiver`,
   policies: doc("POLICY-ENGINE"),
 } as const;
 

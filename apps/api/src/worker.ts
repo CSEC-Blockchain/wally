@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Call, type PolicyRules, type RoleKind, type SafeTx, approvalCheckAbi, attachAgentSignature, buildDelegationCheck, compilePolicy, encodeApproval, encodeInstallPolicy, encodeSafeDeployment,
   encodeSafeExecution, erc20Abi, explainRevert, getNetwork, holdsApprovalRole, limitsMatch, linkMatchesLogs, policyMatchesLogs, probeApproval, probeDelegation, readAllowances, readRoles, readSafe,
@@ -11,8 +12,10 @@ import { approvalHash, termsOf } from "./approvals";
 import { safeMessage } from "./chain";
 import { type Actor, type Db, type JobKind, type Queryable, address, audit, bytes, hex, newId, transaction } from "./db";
 import { type ActionKind, OPEN_REMOVAL, forProbe, installs, parseSafeTx } from "./delegations";
+import { recordGas, recordHeartbeat } from "./monitoring";
 import { createScanner } from "./scanner";
 import { payloadFor } from "./transactions";
+import { createSender, removeOldDeliveries } from "./webhooks";
 
 /** The most each kind may use. A failing Safe deployment can burn everything it is given, so that one is never estimated. */
 const GAS = { deploy_safe: 500_000n, owner_action: 8_000_000n, delegation_check: 400_000n, transaction: 1_000_000n } as const;
@@ -23,7 +26,7 @@ const SYSTEM: Actor = { type: "system" };
 /** Reasons that end a signed approval which was never sent, without anything having failed. */
 const VOID = ["nonce_used", "agent_disabled", "access_ending"];
 
-type Deps = { db: Db; chain: PublicClient; chainId: number; relayer: LocalAccount; leaseSeconds?: number; confirmations?: number };
+type Deps = { db: Db; chain: PublicClient; chainId: number; relayer: LocalAccount; leaseSeconds?: number; confirmations?: number; webhooks?: Omit<Parameters<typeof createSender>[0], "db"> };
 type Submission = { id: string; tx_hash: Buffer; raw_tx: Buffer; status: string; relayer_nonce: string; block_number: string | null };
 /** Something this subject can never recover from. Its row is marked failed with this code. */
 class Permanent extends Error { constructor(readonly code: string) { super(code); } }
@@ -43,7 +46,7 @@ type Relay = {
   explain?: (data: Hex) => string | Promise<string>;
 };
 
-export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, confirmations = 3 }: Deps) {
+export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, confirmations = 3, webhooks }: Deps) {
   const me = bytes(relayer.address);
 
   /** Subjects being given up on. For these, `relay` records the failure instead of sending. */
@@ -350,7 +353,10 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
         if (t.delegation_status !== "active" || t.ending) throw new Permanent("access_ending");
         return call();
       },
-      onSubmitted: (tx) => tx.query("UPDATE transactions SET status = 'submitted', updated_at = now() WHERE id = $1 AND status = 'queued'", [id]),
+      onSubmitted: async (tx, txHash) => {
+        const { rowCount } = await tx.query("UPDATE transactions SET status = 'submitted', updated_at = now() WHERE id = $1 AND status = 'queued'", [id]);
+        if (rowCount) await audit(tx, { projectId: w.project_id, walletId: w.id, type: "transaction.submitted", actor: SYSTEM, data: { transactionId: id, txHash } });
+      },
       settle: async (receipt) => {
         const at = { txHash: receipt.transactionHash, blockNumber: receipt.blockNumber };
         if (receipt.status === "success") {
@@ -457,28 +463,39 @@ export function createWorker({ db, chain, chainId, relayer, leaseSeconds = 60, c
   }
 
   const scan = createScanner({ db, chain, chainId, confirmations });
-  const expireUnsigned = () => db.query("UPDATE transactions SET status = 'expired', settled_at = now(), updated_at = now() WHERE status = 'awaiting_signature' AND sign_by <= now()");
+  const expireUnsigned = () => transaction(db, async (tx) => {
+    const { rows } = await tx.query(
+      `UPDATE transactions t SET status = 'expired', settled_at = now(), updated_at = now() FROM wallets w WHERE w.id = t.wallet_id AND t.status = 'awaiting_signature' AND t.sign_by <= now() RETURNING t.id, t.wallet_id, w.project_id`);
+    for (const r of rows) await audit(tx, { projectId: r.project_id, walletId: r.wallet_id, type: "transaction.expired", actor: SYSTEM, data: { transactionId: r.id } });
+  });
   const expireOverdue = () => transaction(db, (tx) => expireApprovals(tx));
   const scheduleRefreshes = () => db.query(
     `INSERT INTO jobs (kind, subject_id) SELECT 'refresh_wallet', id FROM wallets
      WHERE status = 'deployed' AND (onchain_checked_at IS NULL OR onchain_checked_at < now() - interval '5 minutes') ON CONFLICT DO NOTHING`);
 
+  const deliverOne = webhooks && createSender({ db, ...webhooks });
+  const heartbeat = () => recordHeartbeat(db, chainId);
+  const checkGas = async () => recordGas(db, chainId, await chain.getBalance({ address: relayer.address }));
+
   let stopping = false;
+  const stopped = new AbortController();
   let running: Promise<unknown> = Promise.resolve();
   return {
-    runOne, scan, expireOverdue,
+    runOne, scan, expireOverdue, expireUnsigned, heartbeat, checkGas, deliverOne,
     async start(concurrency = 3) {
       await db.query("INSERT INTO relayers (address) VALUES ($1) ON CONFLICT DO NOTHING", [me]);
-      const idle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      await heartbeat();
+      const idle = (ms: number) => sleep(ms, undefined, { signal: stopped.signal }).catch(() => {}); // stopping must not wait for the longest pause
       const loop = async (step: () => Promise<unknown>, pause: number) => {
         while (!stopping) {
           const busy = await step().catch((e) => { console.error("worker:", safeMessage(e)); return false; });
           if (busy !== true && !stopping) await idle(pause);
         }
       };
-      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); await expireUnsigned(); await expireOverdue(); }, 5_000), loop(scan, 4_000)]);
+      running = Promise.all([...Array.from({ length: concurrency }, () => loop(runOne, 300)), loop(async () => { await scheduleRefreshes(); await expireUnsigned(); await expireOverdue(); }, 5_000), loop(scan, 4_000),
+        loop(heartbeat, 10_000), loop(checkGas, 60_000), ...(deliverOne ? [...Array.from({ length: 3 }, () => loop(deliverOne, 1_000)), loop(() => removeOldDeliveries(db), 3_600_000)] : [])]);
     },
-    async stop() { stopping = true; await running; },
+    async stop() { stopping = true; stopped.abort(); await running; },
   };
 }
 export type Worker = ReturnType<typeof createWorker>;

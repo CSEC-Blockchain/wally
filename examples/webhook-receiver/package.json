@@ -1,0 +1,17 @@
+{
+  "name": "@wally/example-receiver",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx --env-file-if-exists=.env src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "tsx": "4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "~6.0.3"
+  }
+}

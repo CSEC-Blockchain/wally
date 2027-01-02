@@ -1,5 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { type Server, createServer } from "node:http";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { type IncomingHttpHeaders, type Server, type ServerResponse, createServer } from "node:http";
+import { createServer as createTlsServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type SafeTx, agentTypedData, getNetwork, safeTypedData } from "@wally/shared";
 import { giveUsdc, startFork } from "@wally/shared/testing";
 import pg from "pg";
@@ -60,6 +65,24 @@ async function faultyRpc(target: string) {
   return { state, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
 
+export type Received = { headers: IncomingHttpHeaders; body: string; event: any };
+/** A receiver of webhooks with its own certificate. `answer` decides how it behaves. */
+export async function startReceiver() {
+  const dir = mkdtempSync(join(tmpdir(), "wally-tls-"));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${dir}/key.pem`, "-out", `${dir}/cert.pem`, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore" });
+  const [tlsKey, ca] = ["key", "cert"].map((f) => readFileSync(`${dir}/${f}.pem`, "utf8")) as [string, string];
+  rmSync(dir, { recursive: true });
+  const state = { got: [] as Received[], answer: (res: ServerResponse): unknown => res.end() };
+  const server = createTlsServer({ key: tlsKey, cert: ca }, async (req, res) => {
+    let body = ""; for await (const chunk of req) body += chunk;
+    state.got.push({ headers: req.headers, body, event: JSON.parse(body) });
+    state.answer(res);
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  return { state, ca, url: `https://localhost:${(server.address() as { port: number }).port}/hook`, stop: () => { server.closeAllConnections(); server.close(); } };
+}
+const isLoopback = (ip: string) => ip === "127.0.0.1" || ip === "::1";
+
 /** `live` runs the same code against the real network, with a funded relayer and no fault injection. */
 export async function startHarness(live?: { url: string; relayer: Account }) {
   const [madeDatabase, madeFork] = await Promise.allSettled([freshDatabase(), live ? (live as unknown as Awaited<ReturnType<typeof startFork>>) : startFork()]);
@@ -67,12 +90,12 @@ export async function startHarness(live?: { url: string; relayer: Account }) {
   if (madeFork.status === "rejected") { await madeDatabase.value.drop(); throw madeFork.reason; }
   const database = madeDatabase.value, fork = madeFork.value;
   const rpc = live ? { state: { fault: "none" as RpcFault, sends: [] as Hex[], before: null }, url: live.url, stop() {} } : await faultyRpc(fork.url);
-  const config: Config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN };
+  const config: Config = { DATABASE_URL: database.url, RPC_URL: rpc.url, RPC_URL_FALLBACK: undefined, CHAIN_ID: 84532, APP_ORIGIN: ORIGIN, WEBHOOK_KEY: randomBytes(32) };
   const chain = createChain(config);
   const { db } = database;
   let ip = 0;
-  const app = createApp({ db, chain, config, clientIp: () => `test-${ip++}` });
-  const newWorker = (leaseSeconds?: number) => createWorker({ db, chain, chainId: 84532, relayer: fork.relayer, leaseSeconds, confirmations: 0 });
+  const app = createApp({ db, chain, config, clientIp: () => `test-${ip++}`, allowWebhookTo: isLoopback });
+  const newWorker = (leaseSeconds?: number, over: { ca?: string; timeoutMs?: number } = {}) => createWorker({ db, chain, chainId: 84532, relayer: fork.relayer, leaseSeconds, confirmations: 0, webhooks: { key: config.WEBHOOK_KEY!, allow: isLoopback, ...over } });
   await db.query("INSERT INTO relayers (address) VALUES ($1)", [Buffer.from(fork.relayer.address.slice(2), "hex")]);
 
   /** Runs jobs until none are left, ignoring retry delays. */

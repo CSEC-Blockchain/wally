@@ -40,7 +40,7 @@ flowchart TB
     WRK -- "reads receipts and events" --> Chain
 ```
 
-> **Built so far:** everything above except the SDK and webhooks. Human approval (§4.3) is built, and one approved payment has run on the live network.
+> **Built so far:** everything above except the SDK. Human approval (§4.3) is built, and one approved payment has run on the live network.
 
 The API and worker are **one deployable Node service** with two entry points, sharing one database. There are no other services. The hosted preview starts both in one container with `start:all` ([D24](DECISIONS.md#d24-a-free-hosted-preview)).
 
@@ -214,7 +214,9 @@ Approval does not unlock the agent, and the agent never receives it. It is one e
 | API down | No new relayed payments | Owner can still use the Safe directly; funds unaffected |
 | Worker crashes mid-broadcast | Transaction may or may not be on-chain | On restart, look up the recorded hash before doing anything else |
 | RPC down | Cannot simulate or broadcast | Stay `queued`, back off, switch to the second provider |
-| Relayer out of ETH | Payments stall | Alert at a low-balance threshold; stay `queued` |
+| Relayer out of ETH | Payments stall | `service.alert` and a warning on the Monitoring page below 0.0002 ETH; stay `queued` |
+| Free server asleep | No scans, retries or alerts | A schedule wakes it every 4 hours ([D25](DECISIONS.md#d25-webhook-messages-are-saved-with-the-change)) |
+| Webhook receiver down | Its messages wait | Six retries over about 15 hours, then `failed`; the owner can send again |
 | Off-chain budget differs from chain | A payment allowed by the API may revert | Simulation catches it; chain value replaces the local one |
 | Owner loses key | Wallet unrecoverable in the MVP | Documented limitation; test funds only |
 | USDC paused or address blocked by issuer | Transfers revert | Report as `failed`; outside Wally's control |

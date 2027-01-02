@@ -4,7 +4,7 @@ Wally builds on Safe and Zodiac Roles. **That does not make Wally secure.** Safe
 
 Mitigation types: **On-chain** (contract or signature), **Off-chain** (Wally software), **Operational** (people and process).
 
-> **Status.** Implemented: wallets, spending policies, agent payments, human approvals, disabling and revocation, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Webhooks and project keys are still a design, and what is said about them below describes the intention.
+> **Status.** Implemented: wallets, spending policies, agent payments, human approvals, disabling and revocation, webhooks and alerts, with the controls and gaps listed in [§7](#7-controls-and-known-gaps). Project keys are still a design, and what is said about them below describes the intention.
 
 ## 1. Trust assumptions
 
@@ -147,7 +147,7 @@ Wally must never ask for, accept or log an owner or agent private key. Log filte
 | Threat | Response |
 |---|---|
 | Draining the relayer's gas ETH | Simulate first, rate limit, require a valid signature, daily gas cap per wallet, low relayer balance |
-| Webhook forgery or internal network access | Signed payloads, URL restrictions ([API §3.8](API.md#38-webhooks)) |
+| Webhook forgery or internal network access | Signed payloads; HTTPS only, with every address checked when a message is sent and the connection tied to the checked address ([API §3.8](API.md#38-webhooks)) |
 | Dependency compromise | Lockfile, minimal dependencies, no install scripts in CI |
 | Loss of the owner key | No recovery in the MVP; stated in the UI before funding |
 
@@ -229,6 +229,8 @@ The database log is evidence, not proof: an administrator could alter it. On-cha
 - **Direct payments appear late.** The scanner reads the public RPC in ranges of 200 blocks. If the worker is off, history and warnings wait until it catches up. The limits do not depend on it.
 - **A single RPC answer is trusted** for decisions and status. A lying provider can cause wrong decisions or a wrong status, but not a payment outside the policy.
 - **Circle can freeze** USDC and EURC, for any address.
+- **Webhooks and alerts are a convenience, not a control.** They can be late, repeated or missing, for example while a free server sleeps. Nothing on-chain depends on them.
+- **Webhook secrets can be recovered** by anyone with both the database and `WEBHOOK_KEY`. With one they could forge messages to that receiver, and not move funds. In the hosted preview the API and worker both have the key.
 
 - **A replaced dashboard remains the most serious risk** (T9). Its checks are code we serve. `/app` cannot be framed, but there is no full Content Security Policy yet.
 - **Gas abuse.** Anyone can sign in with new accounts and ask the relayer to deploy wallets. Per-account and per-IP limits slow this; they do not stop it. A hosted service must therefore list who may sign in (`ALLOWED_ADDRESSES`). Add a global budget before opening it to anyone.

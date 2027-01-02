@@ -186,6 +186,13 @@ D1 to D10 date from Phase 0 (2026-12-24), D11 to D16 from Phase 1 and D17 to D21
 - **Options considered:** Railway at $5 a month, which never sleeps; paid Render services; Supabase, which pauses a free project after a week without use.
 - **Trade-offs:** The service sleeps after 15 minutes without a request. Queued payments then wait, history falls behind and an approval can expire. A payment is never sent twice, because each signed transaction is stored before it is sent. The relayer key is given only to the worker process, but both processes share a container, so someone who took over the API could reach it. The key must hold only a little test ETH. Do not use this setup for anything else.
 
+## D25. Webhook messages are saved with the change
+
+- **Decision:** A webhook message and an alert are written in the same database transaction as the audit event they report. The worker sends messages from that table. On the free preview, a Vercel schedule calls `/api/wake` every 4 hours, which wakes the Render service.
+- **Reasoning:** A crash cannot lose a message or send one for a change that was undone. It needs no queue service. Waking every 4 hours stays within the free plans and leaves the scanner little to catch up on.
+- **Options considered:** Sending directly from the request, which loses messages in a crash; a hosted queue; waking once a day, after which the scanner might not catch up before the service sleeps again; keeping the service awake, which would use up Neon's free hours.
+- **Trade-offs:** Receivers can get a message twice and in any order. On the preview, an alert about something done outside Wally can be about 4 hours late, and so can a retry. Vercel Schedules is in beta. The schedule needs `CRON_SECRET`; without it the route refuses every call.
+
 ## Open questions register
 
 | ID | Question | Why it matters | Decide by |

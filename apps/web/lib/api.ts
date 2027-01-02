@@ -78,3 +78,15 @@ export async function listUpTo<T>(path: string, count: number, query: Record<str
   } while (cursor && data.length < count);
   return { data, more: cursor !== null };
 }
+
+export type WebhookEvent = "transaction.updated" | "approval.created" | "approval.decided" | "wallet.updated" | "policy.activated" | "wallet.alert" | "service.alert";
+export type Webhook = { id: string; url: string; events: WebhookEvent[]; createdAt: string };
+export type Delivery = {
+  id: string; eventId: string; type: string; status: "pending" | "delivered" | "failed" | "cancelled"; attempts: number; nextAttemptAt: string | null;
+  responseCode: number | null; error: string | null; deliveredAt: string | null; createdAt: string;
+};
+export type Alert = { id: string; code: string; walletId: string; walletName: string; txHash: Hex | null; createdAt: string };
+export type ServiceStatus = {
+  worker: { running: boolean; seenAt: string | null }; chain: { blocksBehind: number | null; readAt: string | null }; gas: { balance: string | null; low: boolean };
+  stuckPayments: number; webhooks: { on: boolean; waiting: number; failed: number };
+};

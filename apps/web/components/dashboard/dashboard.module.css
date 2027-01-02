@@ -74,7 +74,7 @@
 .copy:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .link { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-size: 14px; font-weight: 500; }
 
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .tabs button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 99px; background: none; color: var(--ink-2); font-size: 15px; font-weight: 500; cursor: pointer; }
 .tabs button:hover { background: rgb(19 40 29 / 0.05); }
 .tabs button[aria-current] { background: var(--green-soft); color: var(--green); }
@@ -129,6 +129,10 @@
 .token { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 28px; font-weight: 500; cursor: pointer; }
 .check input { width: 18px; height: 18px; accent-color: var(--green); }
+.choices { display: grid; gap: 6px; min-width: 0; padding: 0; border: 0; }
+.choices legend { margin-bottom: 8px; padding: 0; font-size: 14.5px; font-weight: 500; }
+.choices .check { font-size: 15px; font-weight: 400; }
+.page h2.wrap { font-size: 18px; overflow-wrap: anywhere; }
 .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .rows { display: grid; gap: 14px; }
 .rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 12px; align-items: start; }
