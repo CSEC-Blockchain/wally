@@ -5,17 +5,20 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Logo } from "@/components/logo";
-import { type Agent, type Approval, ApiError, type User, type Wallet, api } from "@/lib/api";
+import { type Agent, type Alert, type Approval, ApiError, type User, type Wallet, api } from "@/lib/api";
 import { type BrowserWallet, explain, network, signIn, watchWallets } from "@/lib/browser-wallet";
 import { Agents } from "./agents";
+import { Monitoring } from "./monitoring";
 import { Button, Field, Message, Pill, Status, short, useAction, useNewest } from "./parts";
 import { WalletDetail } from "./wallet-detail";
+import { Webhooks } from "./webhooks";
 import styles from "./dashboard.module.css";
 
 const REMEMBERED = "wally:wallet-app";
 
 /** What is on screen is kept in the address, so a page can be linked to, reloaded and left with the back button. */
-export type Place = { view?: "agents"; wallet?: string; agent?: string };
+const sections = { agents: "Agents", webhooks: "Webhooks", monitoring: "Monitoring" };
+export type Place = { view?: keyof typeof sections; wallet?: string; agent?: string };
 const go = (place: Place) => window.history.pushState(null, "", Object.keys(place).length ? `?${new URLSearchParams(place)}` : window.location.pathname);
 
 export function Dashboard() {
@@ -92,7 +95,9 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [waiting, setWaiting] = useState<string[]>([]); // the wallet of each request that waits for the owner
   const place = useSearchParams();
-  const selected = place.get("wallet"), showAgents = place.get("view") === "agents";
+  const selected = place.get("wallet");
+  const view = Object.keys(sections).find((s) => s === place.get("view")) as Place["view"];
+  const [alerts, setAlerts] = useState<Alert[]>([]);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
 
@@ -100,9 +105,10 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   const reload = useCallback(async () => {
     const isNewest = newest();
     try {
-      const [w, a, r] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents"), api<{ data: Approval[] }>("GET", "/approvals?open=true&limit=100")]);
+      const [w, a, r, l] = await Promise.all([api<{ data: Wallet[] }>("GET", "/wallets?limit=100"), api<{ data: Agent[] }>("GET", "/agents"), api<{ data: Approval[] }>("GET", "/approvals?open=true&limit=100"),
+        api<{ data: Alert[] }>("GET", "/alerts").catch((e) => { if (e instanceof ApiError && e.status === 404) return { data: [] }; throw e; })]); // the site can be newer than the server
       if (!isNewest("wallets")) return;
-      setWallets(w.data); setAgents(a.data); setWaiting(r.data.filter((x) => x.status === "PENDING").map((x) => x.walletId)); setError("");
+      setWallets(w.data); setAgents(a.data); setAlerts(l.data); setWaiting(r.data.filter((x) => x.status === "PENDING").map((x) => x.walletId)); setError("");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onSignedOut();
       else if (isNewest("wallets")) setError(explain(e));
@@ -123,11 +129,15 @@ function Wallets({ user, app, apps, onChoose, onSignedOut }: WalletsProps) {
   return (
     <>
       <nav aria-label="Sections" className={styles.tabs}>
-        <button type="button" aria-current={showAgents ? undefined : "page"} onClick={() => { setCreating(false); go({}); }}>Wallets</button>
-        <button type="button" aria-current={showAgents ? "page" : undefined} onClick={() => { setCreating(false); go({ view: "agents" }); }}>Agents</button>
+        <button type="button" aria-current={view ? undefined : "page"} onClick={() => { setCreating(false); go({}); }}>Wallets</button>
+        {(Object.keys(sections) as (keyof typeof sections)[]).map((s) => (
+          <button key={s} type="button" aria-current={view === s ? "page" : undefined} onClick={() => { setCreating(false); go({ view: s }); }}>
+            {sections[s]}{s === "monitoring" && alerts.length > 0 && <> <Pill tone="red">{alerts.length}<span className="sr-only"> alerts</span></Pill></>}
+          </button>
+        ))}
       </nav>
-      <Message text={error || (!showAgents && missing ? "That wallet does not exist, or another account owns it." : "")} />
-      {showAgents ? <Agents agents={agents} wallets={wallets} user={user} selected={place.get("agent")} onGo={go} onChanged={reload} /> : !wallets.length ? form : (
+      <Message text={error || (!view && missing ? "That wallet does not exist, or another account owns it." : "")} />
+      {view === "webhooks" ? <Webhooks /> : view === "monitoring" ? <Monitoring open={alerts} onGo={go} onChanged={reload} /> : view === "agents" ? <Agents agents={agents} wallets={wallets} user={user} selected={place.get("agent")} onGo={go} onChanged={reload} /> : !wallets.length ? form : (
         <div className={styles.columns}>
           <nav aria-label="Your wallets" className={styles.list}>
             <h1>Your wallets</h1>

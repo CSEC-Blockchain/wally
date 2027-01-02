@@ -128,6 +128,19 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
+  examples/webhook-receiver:
+    dependencies:
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
+    devDependencies:
+      '@types/node':
+        specifier: ^22
+        version: 22.20.8
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
   packages/shared:
     dependencies:
       viem:

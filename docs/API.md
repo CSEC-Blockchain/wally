@@ -206,26 +206,57 @@ type Approval = {
 
 ### 3.8 Webhooks
 
+Built, for the signed-in owner only. The secret of a webhook lets its holder forge messages, so an agent's key cannot manage webhooks.
+
 | Endpoint | Auth | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST /webhooks` | S, P | `{ url, events[] }` | 201 with `secret`, shown once | 422 `invalid_url` |
-| `GET /webhooks` | S, P | | List | |
-| `DELETE /webhooks/{id}` | S, P | | 204 | |
-| `GET /webhooks/{id}/deliveries` | S, P | | Recent attempts | |
+| `POST /webhooks` | S | `{ url, events[] }` | 201 with `secret`, shown once | 422 `invalid_url`, 409 `too_many_webhooks` (10), 503 `webhooks_off` |
+| `GET /webhooks` | S | | `{ data: [{ id, url, events, createdAt }] }` | |
+| `DELETE /webhooks/{id}` | S | | 204. Waiting messages are cancelled | |
+| `POST /webhooks/{id}/test` | S | | 202. Sends `webhook.test` | |
+| `GET /webhooks/{id}/deliveries` | S | `?limit&cursor` | `{ id, eventId, type, status, attempts, nextAttemptAt, responseCode, error, deliveredAt, createdAt }`, newest first | |
+| `POST /webhook-deliveries/{id}/resend` | S | | 202. The same message again, with the same `id` | 409 `delivery_pending` |
 
-**Events:** `transaction.updated`, `approval.created`, `approval.decided`, `wallet.updated`, `policy.activated`, `wallet.alert`.
+| Event | Sent when | `data` |
+|---|---|---|
+| `transaction.updated` | A payment is created or changes status | `transaction: { id, walletId, approvalId, status, source, failureCode, reasons, txHash }` |
+| `approval.created`, `approval.decided` | An agent asks; the owner decides, or the time runs out | `approval: { id, transactionId, walletId, status, … }` |
+| `wallet.updated` | A wallet or an agent's access changes | `wallet: { id, change, code, txHash }` |
+| `policy.activated` | A policy comes into force | `policy: { walletId, version, txHash }` |
+| `wallet.alert` | Something needs the owner's attention ([3.10](#310-status-and-alerts)) | `alert: { code, walletId, transactionId, approvalId, txHash }` |
+| `service.alert` | Wally itself has a problem. The only code is `gas_low` | `alert: { code }` |
 
 ```json
 { "id": "evt_…", "type": "transaction.updated", "createdAt": "…", "data": { "transaction": { } } }
 ```
 
-- **Signature:** `Wally-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + rawBody)>`. Receivers reject anything older than 5 minutes.
-- **Delivery:** at least once, unordered. Receivers de-duplicate on `id`. Success is any 2xx within 10 s. Retries after 10 s, 1 min, 5 min, 30 min and 2 h, then marked failed.
+- **Content:** IDs, statuses and reasons. Amounts, recipients and notes are left out. Read them from the API.
+- **Signature:** `Wally-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + rawBody)>`. Receivers reject anything older than 5 minutes. The [example receiver](../examples/webhook-receiver/README.md) does this.
+- **Delivery:** at least once, unordered. Receivers de-duplicate on `id`. Success is any 2xx within 10 s. Retries after 10 s, 1 min, 5 min, 30 min, 2 h and 12 h, then marked `failed`. Deliveries are kept for 30 days.
+- **Saved with the change:** a message is stored in the same database transaction as the change it reports, so neither exists without the other.
 - **URL safety:** HTTPS only; private, loopback and link-local addresses refused at registration *and* at connection time; redirects not followed.
 
 ### 3.9 Audit
 
 `GET /audit-events?walletId&type&cursor` (S): list of `{ id, type, actor, walletId, transactionId, data, createdAt }`.
+
+### 3.10 Status and alerts
+
+Built, for the signed-in owner only.
+
+| Endpoint | Response |
+|---|---|
+| `GET /status` | `worker: { running, seenAt }`, `chain: { blocksBehind, readAt }`, `gas: { balance, low }`, `stuckPayments`, `webhooks: { on, waiting, failed }`. Payments and webhooks are the owner's own |
+| `GET /alerts` | `{ data: [{ id, code, walletId, walletName, transactionId, approvalId, txHash, createdAt }] }`. Open alerts, newest first |
+| `POST /alerts/{id}/dismiss` | 204. Nothing else changes |
+
+| Alert code | Meaning |
+|---|---|
+| `paid_without_wally` | The agent paid directly on the chain. The policy still applied |
+| `rules_changed` | The wallet's rules changed outside Wally |
+| `wallet_changed` | The Safe's owners or modules changed |
+| `unexpected_access` | An agent has access that Wally did not expect |
+| `unexpected_result` | A transaction succeeded without doing what was asked |
 
 ## 4. Backend responsibilities
 
@@ -239,7 +270,7 @@ type Approval = {
 
 ## 5. Implemented
 
-**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, pausing, long-polling and webhooks. Approvals are in [section 3.7](#37-approvals).
+**S** signed-in owner, **A** agent key. Everything else in sections 3 and 4 is still a design, including project keys, pausing and long-polling. Approvals are in [section 3.7](#37-approvals), webhooks in [3.8](#38-webhooks), status and alerts in [3.10](#310-status-and-alerts).
 
 | Endpoint | Auth | Purpose |
 |---|---|---|

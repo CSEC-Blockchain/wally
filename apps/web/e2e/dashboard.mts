@@ -9,7 +9,7 @@ import { type Page, chromium } from "playwright";
 import { type Hex, encodeFunctionData, hexToString, parseAbi } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { agentTypedData, approvalKey, attachAgentSignature, checkSalt, compilePolicy, encodeApproval, encodeInstallPolicy, encodePolicyCall, encodeTransfer, predictRoles, readAllowances } from "@wally/shared";
-import { account, startHarness } from "../../api/test/harness";
+import { account, startHarness, startReceiver } from "../../api/test/harness";
 
 process.env.FORK_PORT = "8545";
 const URL = "http://localhost:3000";
@@ -18,7 +18,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 const h = await startHarness();
 const server = serve({ fetch: h.app.fetch, port: 4010, hostname: "127.0.0.1" });
-const worker = h.newWorker();
+const receiver = await startReceiver();
+const worker = h.newWorker(undefined, { ca: receiver.ca });
 await worker.start();
 const web = spawn("node_modules/.bin/next", ["start", "-p", "3000"], { stdio: "ignore" });
 const browser = await chromium.launch();
@@ -195,6 +196,51 @@ try {
   await page.goBack();
   check("the back button returns to the wallet", await visible(page, "Agent spending"));
 
+  // The payment made without Wally raised an alert. Webhooks tell a program about the next one.
+  const tab = (name: string | RegExp) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name }).click();
+  await tab(/Monitoring/);
+  check("the alert says what happened", await visible(page, "The agent paid without asking Wally") && await visible(page, "1 to look at"));
+  check("the page says how Wally is running", await visible(page, /^Running$/) && await visible(page, "Up to date") && await visible(page, "Enough"));
+  await shoot(page, "14-monitoring");
+  await press(page, "Dismiss");
+  check("an alert can be dismissed", await visible(page, "Nothing needs your attention."));
+  await tab("Webhooks");
+  await page.getByLabel("Web address").fill("https://192.168.1.1/hook");
+  await press(page, "Add webhook");
+  check("a private address is refused", await visible(page, "That address is not on the public internet."));
+  await page.getByLabel("Web address").fill(receiver.url);
+  await press(page, "Add webhook");
+  await visible(page, "Copy this now");
+  const hookSecret = (await page.getByLabel("webhook secret", { exact: true }).innerText()).trim().split("=")[1]!;
+  await press(page, "I have saved it");
+  check("the webhook's secret is shown once", /^whsec_/.test(hookSecret) && !(await page.content()).includes(hookSecret));
+  await press(page, "Send a test");
+  check("a test message arrives and the page says so", await visible(page, /^Delivered$/) && receiver.state.got[0]?.event.type === "webhook.test");
+  receiver.state.answer = (res) => { res.statusCode = 503; res.end(); };
+  await press(page, "Send a test");
+  check("a failed message says why and when it is tried again", await visible(page, /The receiver answered with an error \(503\)\. Next try/));
+  await h.ownerDb.query("UPDATE webhook_deliveries SET status = 'failed' WHERE status = 'pending'");
+  receiver.state.answer = (res) => res.end();
+  await page.reload();
+  await shoot(page, "15-webhooks");
+  await press(page, "Send again");
+  await page.getByText(/^Failed$/).waitFor({ state: "detached", timeout: 15_000 });
+  check("a failed message can be sent again", await page.getByText(/^Delivered$/).nth(1).waitFor().then(() => true, () => false));
+  check("the webhooks page fits its window", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 375, height: 800 });
+  check("the webhooks page fits a phone", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await tab(/Monitoring/);
+  await visible(page, "How Wally is running");
+  check("the monitoring page fits a phone", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shoot(page, "16-phone-monitoring");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await tab("Webhooks");
+  await press(page, "Delete");
+  await press(page, "Delete for good");
+  check("a webhook can be deleted", await visible(page, "Tell me when"));
+  await tab("Wallets");
+  await visible(page, "Agent spending");
+
   // Trying a payment out, and finding one again.
   const tester = page.getByRole("region", { name: "Test a payment" });
   const tryOut = async (amount: string, answer: string) => {
@@ -366,6 +412,7 @@ try {
   const moneyAfter = await h.fork.client.readContract({ address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [shop] });
   check("an approved payment pays once", moneyAfter - moneyBefore === 8_000_000n && await state(first) === "EXECUTED");
 
+  await pace();
   const second = await ask({ type: "call", to: weth, data: encodeFunctionData({ abi: parseAbi(["function withdraw(uint256)"]), args: [42n] }) });
   await page.reload();
   check("a contract call shows its method, values and raw data", await shown("Wrapped ETH", weth, "withdraw(uint256)", "42", "Calls to that contract need the owner's approval."));
@@ -434,6 +481,7 @@ try {
   await browser.close();
   web.kill();
   await worker.stop();
+  receiver.stop();
   server.close();
   await h.stop();
 }

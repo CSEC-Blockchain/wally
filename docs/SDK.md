@@ -79,7 +79,7 @@ class Wally {
   wallets:      { create; get; list };
   policies:     { create; list; getActive };
   transactions: { request; get; list; wait };
-  webhooks:     { create; list; delete; verify };
+  webhooks:     { create; list; delete; verify };   // the endpoints exist; use examples/webhook-receiver to verify
 }
 
 /** Any viem local account satisfies this, so KMS-backed accounts work too. */

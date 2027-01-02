@@ -16,7 +16,7 @@ PostgreSQL. The database stores intent, decisions and history. It is never the a
 > - `owner_actions.kind` has `approve_transaction`, with `approval_id` and `valid_until`. Approvals share the rule of one signed action per wallet at a time.
 > - The application can update only the progress columns of `transactions` and `approvals`. What was requested can never change.
 > - Locks are always taken in the order wallet, approval, owner action.
-> - Webhooks do not exist yet.
+> - `webhooks` has `deleted_at` instead of `disabled_at`. `webhook_deliveries.payload` is text, because the signature covers its exact characters. There is no `jobs` or `relayers` table: gas and the worker's last sign of life are in `service_status`.
 > - The application connects as a member of `wally_app`, which cannot update or delete audit events, or delete any wallet record.
 
 ## 1. Entity relationships
@@ -98,8 +98,10 @@ For `external` rows, `idempotency_key`, `policy_id` and `decision` are null; `(c
 
 | Table | Columns | Constraints |
 |---|---|---|
-| `webhooks` | `id`, `project_id`, `url`, `events text[]`, `secret_encrypted`, `disabled_at` | |
-| `webhook_deliveries` | `id`, `webhook_id`, `event_id`, `payload` jsonb, `status`, `attempts`, `next_attempt_at`, `last_response_code` | `UNIQUE(webhook_id, event_id)` |
+| `webhooks` | `id`, `project_id`, `url`, `events text[]`, `secret_encrypted`, `deleted_at` | |
+| `webhook_deliveries` | `id`, `webhook_id`, `event_id`, `payload` text, `status`, `attempts`, `next_attempt_at`, `locked_until`, `last_response_code`, `last_error`, `delivered_at` | `UNIQUE(webhook_id, event_id)`. Finished ones are deleted after 30 days |
+| `alerts` | `id`, `project_id`, `wallet_id`, `code`, `data` jsonb, `dismissed_at` | |
+| `service_status` | `chain_id` PK, `worker_seen_at`, `gas_balance`, `gas_low` | |
 | `audit_events` | `id`, `project_id`, `wallet_id` null, `transaction_id` null, `type`, `actor_type`, `actor_id`, `data` jsonb | Append-only |
 | `jobs` | `id`, `kind`, `payload` jsonb, `run_at`, `attempts`, `locked_until`, `last_error` | |
 | `relayers` | `address` PK, `next_nonce`, `balance_wei` | |

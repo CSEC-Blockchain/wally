@@ -11,6 +11,8 @@ const base = z.object({
   RPC_URL_FALLBACK: optional(z.url()),
   CHAIN_ID: z.coerce.number().default(84532).refine((id) => { try { getNetwork(id); return true; } catch { return false; } }, "unsupported chain"),
   APP_ORIGIN: origin,
+  /** Encrypts the secrets of webhooks. Without it, webhooks are off. */
+  WEBHOOK_KEY: optional(z.string().regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex characters").transform((v) => Buffer.from(v, "hex"))),
 });
 /** Who may sign in, or `*` for anyone. */
 const allowed = z.string().transform((v, ctx): Address[] | undefined => {

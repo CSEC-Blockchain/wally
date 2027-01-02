@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "wake-wallet-server": {
+      "schedule": "0 */4 * * *",
+      "path": "/api/wake",
+      "requestMethod": "GET"
+    }
+  }
+}

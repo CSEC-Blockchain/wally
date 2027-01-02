@@ -12,12 +12,17 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import * as delegations from "./delegations";
 import { ApiError, notFound } from "./errors";
+import { eventTypes } from "./events";
+import * as monitoring from "./monitoring";
 import * as policies from "./policies";
 import * as transactions from "./transactions";
 import * as wallets from "./wallets";
+import * as webhooks from "./webhooks";
 
 export type Env = { Variables: { db: Db; chain: PublicClient; config: Config; requestId: string; caller: User | Agent } };
-type Deps = { db: Db; chain: PublicClient; config: Config; clientIp: (c: Context<Env>) => string };
+type Deps = { db: Db; chain: PublicClient; config: Config; clientIp: (c: Context<Env>) => string;
+  /** Which addresses a webhook may lead to. Only tests change this. */
+  allowWebhookTo?: (ip: string) => boolean };
 
 const hexOf = (bytes: number) => z.custom<Hex>((v) => isHex(v) && v.length === 2 + bytes * 2, `must be ${bytes} bytes of hex`);
 const evmAddress = z.string().refine((v) => isAddress(v, { strict: false }), "must be an address").transform((v) => getAddress(v));
@@ -57,7 +62,7 @@ function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
 }
 const id = (c: Context<Env>) => parse(z.string().regex(/^[a-z]{3}_[0-9a-f]{24}$/), c.req.param("id"));
 
-export function createApp({ db, chain, config, clientIp }: Deps) {
+export function createApp({ db, chain, config, clientIp, allowWebhookTo }: Deps) {
   const limit = rateLimiter();
   const app = new Hono<Env>();
 
@@ -203,6 +208,21 @@ export function createApp({ db, chain, config, clientIp }: Deps) {
     return c.json(await delegations.signOwnerAction(db, chain, user, id(c), await body(c, z.strictObject({ safeTxHash: hexOf(32), signature: hexOf(65) }))), 202);
   });
   v1.post("/owner-actions/:id/cancel", async (c) => c.json(await delegations.cancelOwnerAction(db, requireUser(c), id(c))));
+
+  // Webhooks tell about every wallet of a project, so an agent's key is refused on all of these.
+  v1.get("/webhooks", async (c) => c.json(await webhooks.listWebhooks(db, requireUser(c))));
+  v1.post("/webhooks", async (c) => {
+    const user = requireUser(c);
+    return c.json(await webhooks.createWebhook(db, user, config.WEBHOOK_KEY, await body(c, z.strictObject({ url: z.string().trim().max(2000), events: z.array(z.enum(eventTypes)).min(1).max(eventTypes.length) })), allowWebhookTo), 201);
+  });
+  v1.delete("/webhooks/:id", async (c) => { await webhooks.deleteWebhook(db, requireUser(c), id(c)); return c.body(null, 204); });
+  v1.post("/webhooks/:id/test", async (c) => c.json(await webhooks.testWebhook(db, requireUser(c), id(c)), 202));
+  v1.get("/webhooks/:id/deliveries", async (c) => { const q = parse(page, c.req.query()); return c.json(await webhooks.listDeliveries(db, requireUser(c), id(c), q.limit, q.cursor)); });
+  v1.post("/webhook-deliveries/:id/resend", async (c) => c.json(await webhooks.resend(db, requireUser(c), id(c)), 202));
+
+  v1.get("/status", async (c) => c.json(await monitoring.getStatus(db, requireUser(c), config.CHAIN_ID, config.WEBHOOK_KEY !== undefined)));
+  v1.get("/alerts", async (c) => c.json(await monitoring.listAlerts(db, requireUser(c))));
+  v1.post("/alerts/:id/dismiss", async (c) => { await monitoring.dismissAlert(db, requireUser(c), id(c)); return c.body(null, 204); });
 
   app.route("/v1", v1);
   return app;

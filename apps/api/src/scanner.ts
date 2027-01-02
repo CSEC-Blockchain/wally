@@ -36,7 +36,7 @@ export function createScanner({ db, chain, chainId, confirmations }: { db: Db; c
         const mine = own.filter((l) => isAddressEqual(l.address, safe) || isAddressEqual(l.address, roles));
         if (mine.length) { await recordCalls(tx, w, hash, mine); await recordRuleChanges(tx, w, hash, mine); }
       }
-      await tx.query("UPDATE chain_cursors SET next_block = $2, updated_at = now() WHERE chain_id = $1", [chainId, (to + 1n).toString()]);
+      await tx.query("UPDATE chain_cursors SET next_block = $2, latest_block = $3, updated_at = now() WHERE chain_id = $1", [chainId, (to + 1n).toString(), latest.toString()]);
       return to < latest;
     });
   };

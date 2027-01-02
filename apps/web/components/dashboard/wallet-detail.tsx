@@ -243,7 +243,7 @@ const eventNames: Record<string, string> = {
   "wallet.onchain_problem": "Unexpected change found on-chain", "wallet.onchain_problem_cleared": "On-chain setup back to normal",
   "policy.created": "Policy drafted", "policy.active": "Policy in force", "policy.failed": "Policy change failed", "policy.budget_changed": "Policy change stopped because the agent had just paid",
   "policy.disable_requested": "Switching off requested", "policy.disabled": "Spending switched off", "policy.disable_failed": "Switching off failed",
-  "transaction.allowed": "Payment allowed", "transaction.rejected": "Payment rejected", "transaction.signed": "Agent signed a payment", "transaction.confirmed": "Payment confirmed", "transaction.failed": "Payment failed",
+  "transaction.allowed": "Payment allowed", "transaction.rejected": "Payment rejected", "transaction.signed": "Agent signed a payment", "transaction.confirmed": "Payment confirmed", "transaction.failed": "Payment failed", "transaction.submitted": "Payment sent", "transaction.expired": "Payment not signed in time",
   "transaction.direct": "Payment made without asking Wally", "transaction.needs_approval": "Payment needs your approval",
   "approval.requested": "Agent asked for your approval", "approval.approved": "You approved a request", "approval.rejected": "You rejected a request", "approval.expired": "Request for approval expired",
   "approval.cancelled": "Request for approval cancelled", "approval.execution_attempted": "Approved transaction sent", "approval.executed": "Approved transaction done", "approval.failed": "Approved transaction failed",

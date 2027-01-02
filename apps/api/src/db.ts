@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import pg from "pg";
 import { type Address, type Hex, bytesToHex, getAddress, hexToBytes } from "viem";
+import { announce } from "./events";
 
 export type Db = pg.Pool;
 export type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
@@ -36,11 +37,13 @@ export const newId = (prefix: string) => `${prefix}_${randomBytes(12).toString("
 export const violated = (error: unknown) => (error instanceof pg.DatabaseError && error.code === "23505" ? error.constraint : undefined);
 
 export type Actor = { type: "user" | "agent" | "system"; id?: string };
+/** Records what happened, and saves the messages and alerts that follow from it. Call it after the change itself. */
 export async function audit(q: Queryable, event: { projectId: string | null; walletId?: string; type: string; actor: Actor; data?: object }) {
   await q.query(
     "INSERT INTO audit_events (id, project_id, wallet_id, type, actor_type, actor_id, data) VALUES ($1, $2, $3, $4, $5, $6, $7)",
     [newId("evt"), event.projectId, event.walletId ?? null, event.type, event.actor.type, event.actor.id ?? null, event.data ?? {}],
   );
+  await announce(q, event);
 }
 
 export type JobKind = "deploy_safe" | "owner_action" | "delegation_check" | "refresh_wallet" | "transaction";

@@ -85,6 +85,8 @@ const result = await wally.transactions.request({
 
 Until it exists, [`examples/agent-payment`](examples/agent-payment/README.md) is a working agent that uses the API directly.
 
+To be told about payments and approvals, add a webhook. [`examples/webhook-receiver`](examples/webhook-receiver/README.md) shows how to check its messages.
+
 See the [SDK](docs/SDK.md) and [API](docs/API.md) specifications.
 
 ## Security
@@ -110,6 +112,7 @@ Limits reduce the damage a compromised agent can do; they do not remove it. An a
 | Spending policies and agent payments | Built, and [verified with real payments](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Human approvals | Built, and [verified with a real payment](docs/SMART-ACCOUNT.md#10-what-has-been-verified) on Base Sepolia. Not hosted |
 | Dashboard: agents, API keys, payment tester and history | Built. Not hosted |
+| Webhooks, alerts and monitoring | Built, and tested against a local copy of Base Sepolia. Not hosted |
 | Example agent | Built, and tested against a local copy of Base Sepolia |
 | Landing page | [Live](https://wally-beryl.vercel.app) |
 | SDK | Not started |
@@ -163,6 +166,9 @@ For testing on Base Sepolia only. The choices and their limits are in [D24](docs
 2. Run the API and worker in one Node 22 service: build with `pnpm install --frozen-lockfile`, start with `pnpm --filter @wally/api start:all`, health check `/health`. Set the variables in `apps/api/.env.example`. `APP_ORIGIN` is the site's address, and `ALLOWED_ADDRESSES` lists the wallet addresses that may sign in.
 3. Set `WALLY_API_URL` to that service's address on the site, and deploy the site again. Remove it to take the dashboard offline.
 
+4. Optional, for webhooks: set `WEBHOOK_KEY` on the service to the output of `openssl rand -hex 32`.
+5. Optional, if the service sleeps when idle: set `CRON_SECRET` on the site to a long random text and deploy it. Vercel then wakes the service every 4 hours ([`vercel.json`](apps/web/vercel.json)).
+
 Run `migrate` yourself before deploying a version with a new migration.
 
 ### Connect an agent
@@ -200,7 +206,7 @@ Run `migrate` yourself before deploying a version with a new migration.
 ```
 apps/web         Landing page and wallet dashboard (Next.js)
 apps/api         HTTP API and worker (Hono, PostgreSQL)
-examples         A small agent that pays through the API
+examples         A small agent that pays through the API, and a webhook receiver
 packages/shared  Contract addresses, transaction encoding and decoding, chain reads
 contracts        The expiry condition and the budget check, our only contracts (Foundry)
 docs             Product, architecture and security specification
