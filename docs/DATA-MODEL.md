@@ -16,7 +16,7 @@ PostgreSQL. The database stores intent, decisions and history. It is never the a
 > - `owner_actions.kind` has `approve_transaction`, with `approval_id` and `valid_until`. Approvals share the rule of one signed action per wallet at a time.
 > - The application can update only the progress columns of `transactions` and `approvals`. What was requested can never change.
 > - Locks are always taken in the order wallet, approval, owner action.
-> - `webhooks` has `deleted_at` instead of `disabled_at`. `webhook_deliveries.payload` is text, because the signature covers its exact characters. There is no `jobs` or `relayers` table: gas and the worker's last sign of life are in `service_status`.
+> - `webhooks` has `deleted_at` instead of `disabled_at`. `webhook_deliveries.payload` is text, because the signature covers its exact characters. The gas balance and the worker's last sign of life are in `service_status`.
 > - The application connects as a member of `wally_app`, which cannot update or delete audit events, or delete any wallet record.
 
 ## 1. Entity relationships
