@@ -93,8 +93,7 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
     <form className={styles.policyForm} onSubmit={(e) => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       <p>{from ? "This makes a new version. What the agent already spent still counts against the new limits." : "Choose an agent and what it may spend. These rules are enforced by the wallet itself on Base Sepolia, even if the agent never talks to Wally."}</p>
 
-      <fieldset>
-        <legend>Agent</legend>
+      <FormSection title="Agent" hint="It signs with its own key, which stays with the agent.">
         {available.length > 0 && (
           <div className={styles.field}>
             <label htmlFor={ids.agent}>Which agent</label>
@@ -111,11 +110,9 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
               hint="The public address of the agent's own key. Never enter a private key here." />
           </>
         )}
-      </fieldset>
+      </FormSection>
 
-      <fieldset>
-        <legend>Tokens and limits</legend>
-        <p>Each limit applies to that token only. A period starts at a fixed time and then refills in full, so an agent could spend one limit just before the refill and another just after. A month means 30 days.</p>
+      <FormSection title="Tokens and limits" hint="Each limit applies to that token only. A period starts at a fixed time and then refills in full, so an agent could spend one limit just before the refill and another just after. A month means 30 days.">
         {symbols.map((s) => {
           const i = enabled.indexOf(s);
           return (
@@ -149,25 +146,20 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
           );
         })}
         {wrong("tokens") && <p className={styles.error}>Choose at least one token.</p>}
-      </fieldset>
+      </FormSection>
 
-      <fieldset>
-        <legend>Who it can pay</legend>
-        <p>The agent can only send money to these addresses.</p>
+      <FormSection title="Who it can pay" hint="The agent can only send money to these addresses.">
         <ul className={styles.rows}>{recipients.map((r, i) => party("recipients", recipients, setRecipients, r, i))}</ul>
         {recipients.length < MAX_RECIPIENTS && <Button quiet onClick={() => setRecipients([...recipients, blank()])}>Add a recipient</Button>}
-      </fieldset>
+      </FormSection>
 
-      <fieldset>
-        <legend>Contracts it can call (optional)</legend>
-        <p>Most agents need none. The limits above do not cover what a contract does once called, and some contracts can be changed by their owners. Only add one you trust.</p>
+      <FormSection title="Contracts it can call (optional)" hint="Most agents need none. The limits above do not cover what a contract does once called, and some contracts can be changed by their owners. Only add one you trust.">
         <ul className={styles.rows}>{contracts.map((c, i) => party("contracts", contracts, setContracts, c, i))}</ul>
         {contracts.length < MAX_METHODS && <Button quiet onClick={() => setContracts([...contracts, blank()])}>Add a contract</Button>}
         {wrong("contracts") && <p className={styles.error}>{wrong("contracts")}</p>}
-      </fieldset>
+      </FormSection>
 
-      <fieldset>
-        <legend>When it ends</legend>
+      <FormSection title="When it ends" hint="After this the wallet refuses the agent, whatever is left of its limits.">
         <div className={styles.field}>
           <label htmlFor={ids.ends}>All access ends</label>
           <select id={ids.ends} name="ends" defaultValue={canKeep ? "keep" : "30"}>
@@ -176,7 +168,7 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
           </select>
           {wrong("expiresAt") && <p className={styles.error}>{wrong("expiresAt")}</p>}
         </div>
-      </fieldset>
+      </FormSection>
 
       <Message text={message} />
       <div className={styles.actions}>
@@ -184,6 +176,17 @@ export function PolicyForm({ wallet, agents, from, agentId, onCreated, onCancel 
         {onCancel && <Button quiet onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
+  );
+}
+
+/** What a part of the rules is about on the left, and its fields on the right. */
+function FormSection({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+  const id = useId();
+  return (
+    <fieldset aria-labelledby={id} aria-describedby={`${id}-hint`}>
+      <div><h3 id={id}>{title}</h3><p id={`${id}-hint`}>{hint}</p></div>
+      <div>{children}</div>
+    </fieldset>
   );
 }
 

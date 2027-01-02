@@ -53,7 +53,7 @@ export function Budgets({ policy }: { policy: LivePolicy }) {
     <ul className={styles.budgets}>
       {policy.budgets.flatMap((b) => [...b.windows, ...(b.withoutApproval ? [b.withoutApproval] : [])].map((w) => (
         <li key={b.token + w.window}>
-          <p className="num"><strong>{w.available} {b.token}</strong> of {w.limit} left {periods[w.window]}</p>
+          <p className="num"><strong>{w.available} {b.token}</strong> <span>of {w.limit} left {periods[w.window]}</span></p>
           <div className={styles.bar2} aria-hidden="true"><i style={{ width: share(w.spent, w.limit) }} /><i className={styles.held} style={{ width: share(w.reserved, w.limit) }} /></div>
           <p className={styles.muted}>{w.spent === "0" ? "Nothing spent yet" : `${w.spent} spent, resets ${when(w.resetsAt)}`}{w.reserved !== "0" && `, ${w.reserved} on its way`}</p>
         </li>

@@ -31,8 +31,8 @@ export function Webhooks() {
 
   return (
     <div className={styles.detail}>
-      <section className={styles.card} aria-labelledby="webhooks-heading">
-        <h1 id="webhooks-heading">Webhooks</h1>
+      <header className={styles.title}><h1>Webhooks</h1></header>
+      <section className={styles.card} aria-label="Add a webhook">
         <p>Wally can tell your own program when something happens, by sending a signed message to a web address you choose. Messages carry IDs and statuses, never keys.</p>
         {secret ? (
           <div className={styles.step}>
@@ -115,7 +115,7 @@ function WebhookCard({ webhook, onChanged }: { webhook: Webhook; onChanged: () =
           <Button quiet onClick={() => setConfirming(true)}>Delete</Button>
         </div>
       )}
-      <h3>Recent messages</h3>
+      <h3 className={styles.sub}>Recent messages</h3>
       {!list ? !error && <p className={styles.muted} role="status">Loading…</p> : !list.data.length ? <p className={styles.muted}>Nothing has been sent yet.</p> : (
         <ul className={styles.keys}>
           {list.data.map((d) => (

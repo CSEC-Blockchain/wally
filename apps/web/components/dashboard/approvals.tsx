@@ -69,10 +69,10 @@ function Details({ approval, wallet, policy }: { approval: Approval; wallet: Wal
   const to = transfer && policy?.rules.recipients.find((r) => isAddressEqual(r.address, transfer.to))?.label;
   return (
     <>
+      <p className={`${styles.figure} num`}>{transfer ? <>{formatUnits(transfer.amount, getNetwork(wallet.chainId).tokens[transfer.token].decimals)} {transfer.token}</> : "Contract call"}</p>
       <dl className={styles.facts}>
         {transfer ? (
           <>
-            <div><dt>Amount</dt><dd className="num"><strong>{formatUnits(transfer.amount, getNetwork(wallet.chainId).tokens[transfer.token].decimals)} {transfer.token}</strong></dd></div>
             <div><dt>Pay to</dt><dd>{to ? <strong>{to}</strong> : <Pill tone="amber">Not named in your policy</Pill>}<AddressLine address={transfer.to} label="recipient" /></dd></div>
           </>
         ) : (
@@ -128,7 +128,7 @@ function ReviewApproval({ approval, policy, wallet, user, app, apps, onChoose, o
 
   return (
     <div className={styles.review}>
-      <h4>Check before you sign</h4>
+      <h3>Check before you sign</h3>
       {!review && !error && <p className={styles.muted} role="status">Preparing the transaction…</p>}
       {review && (
         <>
@@ -217,8 +217,8 @@ export function Approvals({ approvals, ...shared }: Shared & { approvals: Approv
   return (
     <>
       {pending.length === 0 && <p className={styles.muted}>Nothing is waiting for you. When the agent wants to do something that needs your approval, it appears here.</p>}
-      {pending.length > 0 && <ol className={styles.payments}>{pending.map((a) => <Pending key={a.id} approval={a} {...shared} />)}</ol>}
-      {rest.length > 0 && <><h3>Earlier requests</h3><ol className={styles.payments}>{rest.slice(0, shown).map((a) => <Decided key={a.id} approval={a} {...shared} />)}</ol>{rest.length > shown && <Button quiet onClick={() => setShown((n) => n + 20)}>Show more<span className="sr-only"> earlier requests</span></Button>}</>}
+      {pending.length > 0 && <ol className={styles.requests}>{pending.map((a) => <Pending key={a.id} approval={a} {...shared} />)}</ol>}
+      {rest.length > 0 && <><h3>Earlier requests</h3><ol className={styles.requests}>{rest.slice(0, shown).map((a) => <Decided key={a.id} approval={a} {...shared} />)}</ol>{rest.length > shown && <Button quiet onClick={() => setShown((n) => n + 20)}>Show more<span className="sr-only"> earlier requests</span></Button>}</>}
     </>
   );
 }

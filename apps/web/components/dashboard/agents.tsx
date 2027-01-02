@@ -5,48 +5,28 @@ import { type Agent, type AgentKey, type LivePolicy, type User, type Wallet, Api
 import { explain } from "@/lib/browser-wallet";
 import { links } from "@/lib/links";
 import type { Place } from "./dashboard";
-import { AddressLine, Button, CodeBlock, ExternalLink, Field, Message, Pill, useAction, useNewest, when } from "./parts";
+import { AddressLine, Avatar, Button, CodeBlock, ExternalLink, Field, Message, Pill, useAction, useNewest, when } from "./parts";
 import { slugFor } from "./policy-form";
 import { addressesMatch } from "./wallet-detail";
 import styles from "./dashboard.module.css";
 
-type Props = { agents: Agent[]; wallets: Wallet[]; user: User; selected: string | null; onGo: (place: Place) => void; onChanged: () => Promise<void> };
+type Props = { agents: Agent[]; agent: Agent | undefined; adding: boolean; wallets: Wallet[]; user: User; onGo: (place: Place) => void; onCancel: () => void; onChanged: () => Promise<void> };
 const EXAMPLE = "pnpm --filter @wally/example-agent";
 
-export function Agents({ agents, wallets, user, selected, onGo, onChanged }: Props) {
-  const [adding, setAdding] = useState(false);
-  const current = agents.find((a) => a.id === selected) ?? (selected ? null : agents[0]);
-  const form = <AddAgent first={!agents.length} onCancel={() => setAdding(false)} onAdded={async (a) => { await onChanged(); onGo({ view: "agents", agent: a.id }); setAdding(false); }} />;
-  if (!agents.length) return form;
-  return (
-    <div className={styles.columns}>
-      <nav aria-label="Your agents" className={styles.list}>
-        <h1>Your agents</h1>
-        <ul>
-          {agents.map((a) => (
-            <li key={a.id}>
-              <button type="button" aria-current={!adding && a.id === current?.id ? "true" : undefined} onClick={() => { onGo({ view: "agents", agent: a.id }); setAdding(false); }}>
-                <span>{a.name}</span><AgentStatus agent={a} />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <Button quiet onClick={() => setAdding(true)}>New agent</Button>
-      </nav>
-      {adding ? form : current ? <AgentDetail key={current.id} agent={current} wallet={wallets.find((w) => w.id === current.walletId) ?? null} user={user} onGo={onGo} onChanged={onChanged} />
-        : <section className={styles.card}><Message text="That agent does not exist, or belongs to another account." /></section>}
-    </div>
-  );
+export function Agents({ agents, agent, adding, wallets, user, onGo, onCancel, onChanged }: Props) {
+  if (adding || !agents.length) return <AddAgent first={!agents.length} onCancel={onCancel} onAdded={async (a) => { await onChanged(); onGo({ view: "agents", agent: a.id }); }} />;
+  if (!agent) return <section className={styles.card}><Message text="That agent does not exist, or belongs to another account." /></section>;
+  return <AgentDetail key={agent.id} agent={agent} wallet={wallets.find((w) => w.id === agent.walletId) ?? null} user={user} onGo={onGo} onChanged={onChanged} />;
 }
 
-const AgentStatus = ({ agent }: { agent: Agent }) =>
+export const AgentStatus = ({ agent }: { agent: Agent }) =>
   agent.status === "disabled" ? <Pill tone="amber">Disabled</Pill> : agent.walletId ? <Pill tone="green">Has a wallet</Pill> : <Pill tone="plain">No wallet</Pill>;
 
 function AddAgent({ first, onAdded, onCancel }: { first: boolean; onAdded: (agent: Agent) => Promise<void>; onCancel: () => void }) {
   const { run, busy, message } = useAction();
   return (
-    <section className={`${styles.card} ${first ? styles.narrow : ""}`}>
-      <h2>{first ? "Add your first agent" : "New agent"}</h2>
+    <section className={`${styles.card} ${styles.narrow}`}>
+      <h1>{first ? "Add your first agent" : "New agent"}</h1>
       <p>An agent signs with its own key, which stays with the agent. Wally only needs the public address.</p>
       <form onSubmit={(e) => {
         e.preventDefault();
@@ -76,28 +56,34 @@ function AgentDetail({ agent, wallet, user, onGo, onChanged }: { agent: Agent; w
   const checked = wallet && addressesMatch(wallet, user) ? wallet : null; // never hand out an address that does not follow from this owner
   return (
     <div className={styles.detail}>
-      <section className={styles.card} aria-labelledby="agent-name">
-        <div className={styles.head}><h2 id="agent-name">{agent.name}</h2><AgentStatus agent={agent} /></div>
-        <dl className={styles.facts}>
-          <div><dt>Address</dt><dd><AddressLine address={agent.signerAddress} label="agent address" /></dd></div>
-          <div><dt>Wallet</dt><dd>{wallet ? <Button quiet onClick={() => onGo({ wallet: wallet.id })}>{wallet.name}</Button> : "None. Open a wallet and set a spending policy for this agent."}</dd></div>
-          <div><dt>Added</dt><dd>{when(agent.createdAt)}</dd></div>
-        </dl>
-        {agent.status === "disabled" ? (
-          <p className={styles.note}>This agent&apos;s API keys no longer work.{agent.walletId && " It can still pay on its own, within its limits, until you remove it from its wallet."}</p>
-        ) : confirming ? (
-          <div className={styles.step}>
-            <p>All of this agent&apos;s API keys stop working at once, and its open requests for approval are cancelled. This cannot be undone.{agent.walletId && " It does not take away the agent's access on Base Sepolia. To do that, remove the agent from its wallet."}</p>
-            <div className={styles.actions}>
-              <Button danger disabled={busy} onClick={() => run(async () => { await api("POST", `/agents/${agent.id}/disable`); await onChanged(); setConfirming(false); })}>Disable for good</Button>
-              <Button quiet disabled={busy} onClick={() => setConfirming(false)}>Keep it</Button>
-            </div>
-          </div>
-        ) : <Button quiet onClick={() => setConfirming(true)}>Disable agent</Button>}
-        <Message text={message} />
-      </section>
-      <Keys agent={agent} wallet={checked} />
-      {agent.status === "active" && <Guide wallet={checked} />}
+      <header className={styles.title}><Avatar large name={agent.name} address={agent.signerAddress} /><h1>{agent.name}</h1><AgentStatus agent={agent} /></header>
+      <div className={styles.split}>
+        <div className={styles.detail}>
+          <Keys agent={agent} wallet={checked} />
+          {agent.status === "active" && <Guide wallet={checked} />}
+        </div>
+        <div>
+          <section className={styles.card} aria-label="About this agent">
+            <dl className={styles.facts}>
+              <div><dt>Address</dt><dd><AddressLine address={agent.signerAddress} label="agent address" /></dd></div>
+              <div><dt>Wallet</dt><dd>{wallet ? <Button quiet onClick={() => onGo({ wallet: wallet.id })}>{wallet.name}</Button> : "None. Open a wallet and set a spending policy for this agent."}</dd></div>
+              <div><dt>Added</dt><dd>{when(agent.createdAt)}</dd></div>
+            </dl>
+            {agent.status === "disabled" ? (
+              <p className={styles.note}>This agent&apos;s API keys no longer work.{agent.walletId && " It can still pay on its own, within its limits, until you remove it from its wallet."}</p>
+            ) : confirming ? (
+              <div className={styles.step}>
+                <p>All of this agent&apos;s API keys stop working at once, and its open requests for approval are cancelled. This cannot be undone.{agent.walletId && " It does not take away the agent's access on Base Sepolia. To do that, remove the agent from its wallet."}</p>
+                <div className={styles.actions}>
+                  <Button danger disabled={busy} onClick={() => run(async () => { await api("POST", `/agents/${agent.id}/disable`); await onChanged(); setConfirming(false); })}>Disable for good</Button>
+                  <Button quiet disabled={busy} onClick={() => setConfirming(false)}>Keep it</Button>
+                </div>
+              </div>
+            ) : <Button quiet onClick={() => setConfirming(true)}>Disable agent</Button>}
+            <Message text={message} />
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

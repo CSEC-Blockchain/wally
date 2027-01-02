@@ -64,6 +64,8 @@ async function openAs(owner: { key: ReturnType<typeof account>; reject?: boolean
 }
 const shoot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
 const visible = async (page: Page, text: string | RegExp, timeout = 15_000) => page.getByText(text).first().waitFor({ timeout }).then(() => true, () => false);
+/** Opens one of the tabs of the wallet on screen. */
+const show = (page: Page, tab: "Overview" | "Approvals" | "Rules" | "Payments" | "Activity") => page.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name: tab }).click();
 const press = (page: Page, name: string | RegExp) => page.getByRole("button", { name }).first().click();
 /**
  * Changes the API's replies until the returned function is called. The route itself stays in place:
@@ -115,6 +117,9 @@ try {
   await press(page, "Deploy wallet");
   check("deployment finishes by itself and ownership is confirmed on-chain", await visible(page, "Only owner, confirmed on-chain", 30_000));
 
+  await press(page, "Set spending rules");
+  check("a tab can be linked to", await visible(page, "Agent spending") && page.url().includes("tab=rules"));
+
   const agentKey = generatePrivateKey(), agent = privateKeyToAccount(agentKey), shop = account().address;
   await as.fund(`0x${row.address}`);
   const setLimits = async (each: string, day: string) => { await page.getByLabel("USDC each payment").fill(each); await page.getByLabel("USDC each day").fill(day); };
@@ -154,16 +159,26 @@ try {
   const pay = (amount: string, to = shop) => ({ type: "transfer", token: "USDC", to, amount });
   await spender.submit(walletId, pay("4"));
   await spender.submit(walletId, pay("8", account().address));
-  check("a payment and what is left appear by themselves", await visible(page, "6 USDC of 10 left today", 30_000) && await page.getByRole("region", { name: "Payments" }).getByRole("listitem").getByText(/^Paid$/).first().waitFor().then(() => true, () => false));
+  check("a payment and what is left appear by themselves", await visible(page, "6 USDC of 10 left today", 30_000) && await show(page, "Payments").then(() => true) && await page.getByRole("region", { name: "Payments" }).getByRole("listitem").getByText(/^Paid$/).first().waitFor().then(() => true, () => false));
   check("a refusal says why", await visible(page, "8 USDC is over the limit of 5 USDC per payment.") && await visible(page, "The policy does not approve that recipient."));
   const roles = predictRoles(84532, `0x${row.address}`), data = encodePolicyCall(1, encodeTransfer(84532, "USDC", shop, 1_000_000n)), salt = checkSalt("direct");
   await h.fork.send(attachAgentSignature(roles, data, salt, await agent.signTypedData(agentTypedData(84532, roles, data, salt))));
   for (let i = 0; i < 60 && !(await h.db.query("SELECT FROM transactions WHERE source = 'direct'")).rowCount; i++) await page.waitForTimeout(250);
   await page.reload();
-  check("a payment made without Wally shows up and counts", await visible(page, "The agent did this without asking Wally first.", 30_000) && await visible(page, "5 USDC of 10 left today", 30_000));
+  check("a payment made without Wally shows up and counts", await visible(page, "The agent did this without asking Wally first.", 30_000) && await show(page, "Rules").then(() => true) && await visible(page, "5 USDC of 10 left today", 30_000));
   await page.getByText("Stop the agent without Wally").click();
   check("shows what is needed to act without Wally", await visible(page, "Module to remove"));
   await shoot(page, "5-policy");
+  await show(page, "Overview");
+  const spent = page.getByRole("region", { name: "Paid out" });
+  check("the overview adds up what was paid", await spent.getByText("5 USDC in the last 14 days").waitFor().then(() => true, () => false) && await spent.getByRole("row").last().innerText().then((t) => t.includes("5 USDC")));
+  await page.getByRole("button", { name: "Switch to night" }).click();
+  await page.reload();
+  await visible(page, "Only owner, confirmed on-chain");
+  check("the night theme is remembered", await page.getByRole("button", { name: "Switch to day" }).isVisible());
+  await shoot(page, "17-night");
+  await page.getByRole("button", { name: "Switch to day" }).click();
+  await show(page, "Rules");
 
   // The owner connects the agent from the dashboard alone, with nothing but what is on screen.
   await press(page, "API keys and setup");
@@ -239,6 +254,7 @@ try {
   await press(page, "Delete for good");
   check("a webhook can be deleted", await visible(page, "Tell me when"));
   await tab("Wallets");
+  await show(page, "Rules");
   await visible(page, "Agent spending");
 
   // Trying a payment out, and finding one again.
@@ -253,6 +269,7 @@ try {
   check("a test says what would be paid", await tryOut("1", "Would be paid"));
   check("a test says what would be refused, and why", await tryOut("6", "Would be refused") && await tester.getByText("6 USDC is over the limit of 5 USDC per payment.").isVisible());
   check("a test stores nothing", await stored() === storedBefore);
+  await show(page, "Payments");
   const history = page.getByRole("region", { name: "Payments" });
   const rows = async (n: number) => { for (let i = 0; i < 60; i++) { if (await history.locator("ol > li").count() === n) return true; await page.waitForTimeout(250); } return false; };
   check("the history shows every payment", await rows(5));
@@ -274,6 +291,7 @@ try {
   await history.getByRole("button", { name: "Search" }).click();
   await rows(5);
 
+  await show(page, "Rules");
   // Hold the page in its waiting state. Six endpoints every three seconds is about twelve requests.
   const stopWaiting = await fakeReplies(page, "**/delegation", (body) => ({ ...body, ownerActions: [{ id: "act_x", kind: "revoke_agent", status: "submitted" }] }));
   await visible(page, "Removing access on Base Sepolia", 20_000);
@@ -365,7 +383,7 @@ try {
   check("the review shows what needs approval", await visible(page, "Without asking you: up to 5 USDC a payment and 6 USDC a day.") && await visible(page, "Asks you every time"));
   await shoot(page, "8-approval-policy");
   await press(page, "Sign with Test Wallet");
-  check("the policy with approvals is in force", await visible(page, "Nothing is waiting for you.", 30_000) && await visible(page, "of 6 left today without asking you"));
+  check("the policy with approvals is in force", await visible(page, "of 6 left today without asking you", 30_000) && await show(page, "Approvals").then(() => true) && await visible(page, "Nothing is waiting for you."));
 
   const ask = async (json: object) => (await spender.request(walletId, json)).body.approvalId as string;
   const state = async (id: string) => (await as.as("GET", `/approvals/${id}`)).body.status as string;
@@ -434,6 +452,8 @@ try {
   const small = await openAs(human, { width: 375, height: 800 });
   await small.page.goto(`${URL}/app`);
   await press(small.page, "Test Wallet");
+  check("the overview says what the agent asks for", await visible(small.page, "Trip planner asks to pay 5.5 USDC"));
+  await small.page.getByRole("button", { name: "Review", exact: true }).click();
   await press(small.page, "Review and approve");
   await visible(small.page, "Safe transaction hash");
   check("an approval fits a phone", await small.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -450,7 +470,7 @@ try {
   stopSwapping();
 
   h.rpc.fault = "down";
-  await page.reload();
+  await page.goto(`${URL}/app`);
   check("an API without chain access does not hide the balance the browser reads itself", await visible(page, "Read from Base Sepolia by your browser"));
   h.rpc.fault = "none";
   const unexpected = errors.filter((e) => !/status of (4\d\d|503)/.test(e));
@@ -463,6 +483,7 @@ try {
   await visible(phone.page, "of 40 left today");
   check("fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shoot(phone.page, "6-phone");
+  await show(phone.page, "Rules");
   await press(phone.page, "Change policy");
   check("the form fits a phone", await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shoot(phone.page, "7-phone-form");

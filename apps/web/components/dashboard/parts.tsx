@@ -2,7 +2,7 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import button from "@/components/button-link.module.css";
-import { Icon } from "@/components/icons";
+import { Icon, type IconName } from "@/components/icons";
 import type { Wallet } from "@/lib/api";
 import { explain, network } from "@/lib/browser-wallet";
 import styles from "./dashboard.module.css";
@@ -77,6 +77,15 @@ const labels: Record<Wallet["status"], [string, string]> = {
   undeployed: ["Not deployed", "plain"], deploying: ["Deploying", "blue"], deployed: ["Deployed", "green"], deploy_failed: ["Deployment failed", "red"],
 };
 export const Status = ({ wallet }: { wallet: Wallet }) => <Pill tone={wallet.onChainProblem ? "red" : labels[wallet.status][1]}>{wallet.onChainProblem ? "Needs attention" : labels[wallet.status][0]}</Pill>;
+/** The coloured sign beside a list item. The text next to it always says the same. */
+const signs: Record<string, IconName> = { green: "check", amber: "clock", red: "cross", blue: "arrow", plain: "minus" };
+export const Sign = ({ tone }: { tone: string }) => <span className={`${styles.sign} ${styles[tone]}`}><Icon name={signs[tone] ?? "minus"} /></span>;
+
+/** A tile with the first letter of a name, in a colour that follows from the address, so two agents rarely look alike. */
+export const Avatar = ({ name, address, large }: { name: string; address: string; large?: boolean }) => (
+  <span className={`${styles.avatar} ${large ? styles.large : ""}`} style={{ "--hue": parseInt(address.slice(2, 8), 16) % 360 } as React.CSSProperties} aria-hidden="true">{[...name.trim()][0]?.toUpperCase() ?? "?"}</span>
+);
+
 export const Pill = ({ tone, children }: { tone: string; children: React.ReactNode }) => <span className={`${styles.pill} ${styles[tone]}`}>{children}</span>;
 
 export function AddressLine({ address, label }: { address: string; label: string }) {
